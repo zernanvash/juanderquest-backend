@@ -25,6 +25,13 @@ const startAttemptSchema = z.object({
   idempotency_key: z.string().max(100).optional(),
 });
 
+const recordAnswerSchema = z.object({
+  question_id: z.string().min(1),
+  selected_option_id: z.string().min(1).optional(),
+  ordered_option_ids: z.array(z.string().min(1)).optional(),
+  skipped: z.boolean().optional(),
+});
+
 const submitAttemptSchema = z.object({
   answers: z
     .array(
@@ -35,8 +42,9 @@ const submitAttemptSchema = z.object({
         skipped: z.boolean().optional(),
       }),
     )
-    .min(1)
-    .max(5),
+    .min(0)
+    .max(5)
+    .default([]),
   style_score: z.number().int().min(0).max(100000).optional(),
   streak_max: z.number().int().min(0).max(5).optional(),
   idempotency_key: z.string().max(100).optional(),
@@ -257,6 +265,59 @@ router.get('/quiz-attempts/:id', authenticateToken, async (req: AuthRequest, res
     return res.status(500).json({
       success: false,
       error: { code: 'INTERNAL_ERROR', message: err?.message || 'Failed to fetch quiz attempt.' },
+    });
+  }
+});
+
+// POST /api/v1/quiz-attempts/:id/answers - Record a single question answer and reveal correctness
+router.post('/quiz-attempts/:id/answers', authenticateToken, async (req: AuthRequest, res: Response) => {
+  const parsed = recordAnswerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'A valid question answer is required.' },
+    });
+  }
+
+  try {
+    const result = await service.recordAnswer({
+      attemptId: req.params.id,
+      userId: req.user!.id,
+      questionId: parsed.data.question_id,
+      selectedOptionId: parsed.data.selected_option_id,
+      orderedOptionIds: parsed.data.ordered_option_ids,
+      skipped: parsed.data.skipped,
+    });
+    return res.status(200).json({ success: true, data: result });
+  } catch (err: any) {
+    const msg = err?.message || '';
+    if (msg.startsWith('ANSWER_ALREADY_RECORDED')) {
+      return res.status(409).json({ success: false, error: { code: 'ANSWER_ALREADY_RECORDED', message: msg } });
+    }
+    if (msg.startsWith('ATTEMPT_CLOSED')) {
+      return res.status(409).json({ success: false, error: { code: 'ATTEMPT_CLOSED', message: msg } });
+    }
+    if (msg.startsWith('ATTEMPT_EXPIRED')) {
+      return res.status(410).json({ success: false, error: { code: 'ATTEMPT_EXPIRED', message: msg } });
+    }
+    if (msg.startsWith('ATTEMPT_NOT_FOUND')) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: msg } });
+    }
+    if (msg.startsWith('UNAUTHORIZED_ATTEMPT')) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: msg } });
+    }
+    if (
+      msg.startsWith('INVALID_QUESTION_ID') ||
+      msg.startsWith('INVALID_OPTION_ID') ||
+      msg.startsWith('INVALID_ANSWER_PAYLOAD') ||
+      msg.startsWith('INVALID_SKIP')
+    ) {
+      return res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: msg } });
+    }
+    log.error('[quiz-answer] error:', { error: err });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: msg || 'Failed to record quiz answer.' },
     });
   }
 });

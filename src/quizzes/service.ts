@@ -647,6 +647,212 @@ export class CulturalQuizService {
     }
   }
 
+  private gradeQuestionAnswer(
+    q: any,
+    submitted: {
+      selectedOptionId?: string;
+      orderedOptionIds?: string[];
+      skipped?: boolean;
+    },
+  ): {
+    isCorrect: boolean;
+    selectedOptId: string;
+    selectedOptionIds?: string[];
+    correctOptionIds?: string[];
+    correctOrder?: Array<{ id: string; ordinal: number; option_text: string }>;
+    submittedPayload: Record<string, unknown> | null;
+    correctOptId: string;
+    skipped: boolean;
+  } {
+    const qType = q.question_type || 'multiple_choice';
+    const correctOpt = q.options.find((opt: any) => opt.is_correct);
+
+    if (submitted.skipped) {
+      let correctOptionIds: string[] | undefined;
+      let correctOrder: Array<{ id: string; ordinal: number; option_text: string }> | undefined;
+      let selectedOptionIds: string[] | undefined;
+      if (qType === 'sequence_order') {
+        const sortedOpts = [...q.options].sort((a: any, b: any) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
+        correctOptionIds = sortedOpts.map((opt: any) => opt.id);
+        correctOrder = sortedOpts.map((opt: any) => ({
+          id: opt.id,
+          ordinal: opt.ordinal ?? 0,
+          option_text: opt.option_text,
+        }));
+        selectedOptionIds = [];
+      }
+      return {
+        isCorrect: false,
+        selectedOptId: '',
+        selectedOptionIds,
+        correctOptionIds,
+        correctOrder,
+        submittedPayload: { skipped: true },
+        correctOptId: qType === 'sequence_order' ? '' : correctOpt?.id || '',
+        skipped: true,
+      };
+    }
+
+    if (qType === 'sequence_order') {
+      if (submitted.selectedOptionId !== undefined || !Array.isArray(submitted.orderedOptionIds)) {
+        throw new Error(
+          `INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} (sequence_order) requires ordered_option_ids.`,
+        );
+      }
+      const optionIdsSet = new Set(q.options.map((o: any) => o.id));
+      if (submitted.orderedOptionIds.length !== q.options.length) {
+        throw new Error(
+          `INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} requires exactly ${q.options.length} ordered option IDs.`,
+        );
+      }
+      const uniqueSubmitted = new Set(submitted.orderedOptionIds);
+      if (uniqueSubmitted.size !== submitted.orderedOptionIds.length) {
+        throw new Error(`INVALID_OPTION_ID: Duplicate option IDs provided for question ${q.ordinal}.`);
+      }
+      for (const optId of submitted.orderedOptionIds) {
+        if (!optionIdsSet.has(optId)) {
+          throw new Error(`INVALID_OPTION_ID: Option '${optId}' is not valid for question ${q.ordinal}.`);
+        }
+      }
+      const sortedOpts = [...q.options].sort((a: any, b: any) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
+      const expectedOrder = sortedOpts.map((opt: any) => opt.id);
+      const isCorrect = submitted.orderedOptionIds.every((id, idx) => id === expectedOrder[idx]);
+      const selectedOptionIds = [...submitted.orderedOptionIds];
+      return {
+        isCorrect,
+        selectedOptId: '',
+        selectedOptionIds,
+        correctOptionIds: expectedOrder,
+        correctOrder: sortedOpts.map((opt: any) => ({
+          id: opt.id,
+          ordinal: opt.ordinal ?? 0,
+          option_text: opt.option_text,
+        })),
+        submittedPayload: { ordered_option_ids: selectedOptionIds },
+        correctOptId: '',
+        skipped: false,
+      };
+    }
+
+    if (
+      submitted.orderedOptionIds !== undefined ||
+      typeof submitted.selectedOptionId !== 'string' ||
+      submitted.selectedOptionId.length === 0
+    ) {
+      throw new Error(`INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} (${qType}) requires selected_option_id.`);
+    }
+    const selectedOpt = q.options.find((opt: any) => opt.id === submitted.selectedOptionId);
+    if (!selectedOpt) {
+      throw new Error(
+        `INVALID_OPTION_ID: Option '${submitted.selectedOptionId}' is not valid for question ${q.ordinal}.`,
+      );
+    }
+    return {
+      isCorrect: Boolean(selectedOpt.is_correct),
+      selectedOptId: selectedOpt.id,
+      submittedPayload: null,
+      correctOptId: correctOpt?.id || '',
+      skipped: false,
+    };
+  }
+
+  async recordAnswer(params: {
+    attemptId: string;
+    userId: string;
+    questionId: string;
+    selectedOptionId?: string;
+    orderedOptionIds?: string[];
+    skipped?: boolean;
+  }): Promise<{
+    question_id: string;
+    correct: boolean;
+    correct_option_id?: string;
+    correct_option_ids?: string[];
+    explanation?: string;
+  }> {
+    const pool = this.getPool();
+    const client = await pool.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      const { rows: attemptRows } = await client.query(
+        'SELECT * FROM cultural_quiz_attempts WHERE id = $1 FOR UPDATE',
+        [params.attemptId],
+      );
+      if (!attemptRows.length) {
+        throw new Error('ATTEMPT_NOT_FOUND: Attempt does not exist.');
+      }
+      const attemptRow = attemptRows[0];
+      if (attemptRow.user_id !== params.userId) {
+        throw new Error('UNAUTHORIZED_ATTEMPT: You do not own this quiz attempt.');
+      }
+      if (attemptRow.status !== 'in_progress') {
+        throw new Error('ATTEMPT_CLOSED: This quiz attempt is already closed.');
+      }
+      if (new Date(attemptRow.expires_at).getTime() < Date.now()) {
+        await client.query(`UPDATE cultural_quiz_attempts SET status = 'expired', updated_at = NOW() WHERE id = $1`, [
+          attemptRow.id,
+        ]);
+        await client.query('COMMIT');
+        throw new Error('ATTEMPT_EXPIRED: The time limit for this attempt has passed.');
+      }
+
+      const questions = await this.repo.findQuestionsWithOptions(attemptRow.version_id, client);
+      const q = questions.find((item) => item.id === params.questionId);
+      if (!q) {
+        throw new Error('INVALID_QUESTION_ID: Question does not belong to this attempt.');
+      }
+
+      const existingAnswers = await this.repo.findAttemptAnswers(attemptRow.id, client);
+      if (existingAnswers.some((a) => a.question_id === q.id)) {
+        throw new Error('ANSWER_ALREADY_RECORDED: This question has already been answered.');
+      }
+
+      if (params.skipped) {
+        const skipUsed = Array.isArray(attemptRow.lifelines_used) && attemptRow.lifelines_used.includes('skip');
+        const alreadySkipped = existingAnswers.some((a) => (a.submitted_payload as any)?.skipped === true);
+        if (!skipUsed || alreadySkipped) {
+          throw new Error('INVALID_SKIP: Only one question can be skipped, and only with the Skip lifeline.');
+        }
+      }
+
+      const graded = this.gradeQuestionAnswer(q, {
+        selectedOptionId: params.selectedOptionId,
+        orderedOptionIds: params.orderedOptionIds,
+        skipped: params.skipped,
+      });
+
+      await client.query(
+        `INSERT INTO cultural_quiz_attempt_answers (attempt_id, question_id, selected_option_id, submitted_payload, is_correct, answered_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())`,
+        [
+          attemptRow.id,
+          q.id,
+          graded.selectedOptId || null,
+          graded.submittedPayload ? JSON.stringify(graded.submittedPayload) : null,
+          graded.isCorrect,
+        ],
+      );
+
+      await client.query('COMMIT');
+      const qType = q.question_type || 'multiple_choice';
+      return {
+        question_id: q.id,
+        correct: graded.isCorrect,
+        ...(qType === 'sequence_order'
+          ? { correct_option_ids: graded.correctOptionIds ?? [] }
+          : { correct_option_id: graded.correctOptId }),
+        ...(q.explanation ? { explanation: q.explanation } : {}),
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async submitAttempt(params: SubmitAttemptParams): Promise<CulturalQuizGradedResult> {
     const pool = this.getPool();
     const client = await pool.connect();
@@ -740,23 +946,28 @@ export class CulturalQuizService {
         throw new Error('ATTEMPT_EXPIRED: The time limit for this attempt has passed.');
       }
 
-      // 3. Load questions and grade answers
+      // 3. Load questions and existing per-question answers
       const questions = await this.repo.findQuestionsWithOptions(attemptRow.version_id, client);
       if (questions.length < 1 || questions.length > 5) {
         throw new Error('INVALID_QUIZ_CONFIGURATION: Quiz must have between 1 and 5 questions.');
       }
 
-      // Validate answer count and uniqueness
-      if (params.answers.length !== questions.length) {
-        throw new Error(`MISSING_ANSWERS: Expected ${questions.length} answers, received ${params.answers.length}.`);
-      }
-      const answeredQIds = new Set(params.answers.map((a) => a.questionId));
-      if (answeredQIds.size !== questions.length) {
+      const existingAnswers = await this.repo.findAttemptAnswers(attemptRow.id, client);
+      const existingByQId = new Map(existingAnswers.map((a) => [a.question_id, a]));
+
+      // Validate batch answers for any questions not yet recorded via POST /answers
+      const submittedIds = params.answers.map((a) => a.questionId);
+      if (new Set(submittedIds).size !== submittedIds.length) {
         throw new Error('DUPLICATE_ANSWERS: Duplicate question answers provided.');
+      }
+      if (existingByQId.size === 0 && params.answers.length !== questions.length) {
+        throw new Error(`MISSING_ANSWERS: Expected ${questions.length} answers, received ${params.answers.length}.`);
       }
 
       // A skip is honoured only after the Skip lifeline was used, for one question, and never scores.
-      const skippedCount = params.answers.filter((a) => a.skipped).length;
+      const storedSkippedCount = existingAnswers.filter((a) => (a.submitted_payload as any)?.skipped === true).length;
+      const newSkippedCount = params.answers.filter((a) => !existingByQId.has(a.questionId) && a.skipped).length;
+      const skippedCount = storedSkippedCount + newSkippedCount;
       const skipUsed = Array.isArray(attemptRow.lifelines_used) && attemptRow.lifelines_used.includes('skip');
       if (skippedCount > 1 || (skippedCount === 1 && !skipUsed)) {
         throw new Error('INVALID_SKIP: Only one question can be skipped, and only with the Skip lifeline.');
@@ -766,22 +977,19 @@ export class CulturalQuizService {
       const breakdown = [];
 
       for (const q of questions) {
-        const submitted = params.answers.find((a) => a.questionId === q.id);
-        if (!submitted) {
-          throw new Error(`MISSING_QUESTION_ANSWER: Question ${q.ordinal} was not answered.`);
-        }
+        const stored = existingByQId.get(q.id);
+        const qType = q.question_type || 'multiple_choice';
+        const correctOpt = q.options.find((opt) => opt.is_correct);
 
         let isCorrect = false;
         let selectedOptId = '';
         let selectedOptionIds: string[] | undefined;
         let correctOptionIds: string[] | undefined;
         let correctOrder: Array<{ id: string; ordinal: number; option_text: string }> | undefined;
-        let submittedPayload: { ordered_option_ids: string[] } | null = null;
-        const qType = q.question_type || 'multiple_choice';
-        const correctOpt = q.options.find((opt) => opt.is_correct);
 
-        if (submitted.skipped) {
-          // Skipped: no answer row and no point.
+        if (stored) {
+          isCorrect = Boolean(stored.is_correct);
+          selectedOptId = stored.selected_option_id || '';
           if (qType === 'sequence_order') {
             const sortedOpts = [...q.options].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
             correctOptionIds = sortedOpts.map((opt) => opt.id);
@@ -790,74 +998,38 @@ export class CulturalQuizService {
               ordinal: opt.ordinal ?? 0,
               option_text: opt.option_text,
             }));
-            selectedOptionIds = [];
+            selectedOptionIds = Array.isArray(stored.submitted_payload?.ordered_option_ids)
+              ? stored.submitted_payload!.ordered_option_ids!
+              : [];
           }
-        } else if (qType === 'sequence_order') {
-          if (submitted.selectedOptionId !== undefined || !Array.isArray(submitted.orderedOptionIds)) {
-            throw new Error(
-              `INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} (sequence_order) requires ordered_option_ids.`,
-            );
-          }
-          const optionIdsSet = new Set(q.options.map((o) => o.id));
-          if (submitted.orderedOptionIds.length !== q.options.length) {
-            throw new Error(
-              `INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} requires exactly ${q.options.length} ordered option IDs.`,
-            );
-          }
-          const uniqueSubmitted = new Set(submitted.orderedOptionIds);
-          if (uniqueSubmitted.size !== submitted.orderedOptionIds.length) {
-            throw new Error(`INVALID_OPTION_ID: Duplicate option IDs provided for question ${q.ordinal}.`);
-          }
-          for (const optId of submitted.orderedOptionIds) {
-            if (!optionIdsSet.has(optId)) {
-              throw new Error(`INVALID_OPTION_ID: Option '${optId}' is not valid for question ${q.ordinal}.`);
-            }
-          }
-          const sortedOpts = [...q.options].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
-          const expectedOrder = sortedOpts.map((opt) => opt.id);
-          isCorrect = submitted.orderedOptionIds.every((id, idx) => id === expectedOrder[idx]);
-          selectedOptionIds = [...submitted.orderedOptionIds];
-          correctOptionIds = expectedOrder;
-          correctOrder = sortedOpts.map((opt) => ({
-            id: opt.id,
-            ordinal: opt.ordinal ?? 0,
-            option_text: opt.option_text,
-          }));
-          submittedPayload = { ordered_option_ids: selectedOptionIds };
         } else {
-          if (
-            submitted.orderedOptionIds !== undefined ||
-            typeof submitted.selectedOptionId !== 'string' ||
-            submitted.selectedOptionId.length === 0
-          ) {
-            throw new Error(`INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} (${qType}) requires selected_option_id.`);
+          const submitted = params.answers.find((a) => a.questionId === q.id);
+          if (!submitted) {
+            throw new Error(`MISSING_ANSWERS: Question ${q.ordinal} was not answered.`);
           }
-          const selectedOpt = q.options.find((opt) => opt.id === submitted.selectedOptionId);
-          if (!selectedOpt) {
-            throw new Error(
-              `INVALID_OPTION_ID: Option '${submitted.selectedOptionId}' is not valid for question ${q.ordinal}.`,
+          const graded = this.gradeQuestionAnswer(q, submitted);
+          isCorrect = graded.isCorrect;
+          selectedOptId = graded.selectedOptId;
+          selectedOptionIds = graded.selectedOptionIds;
+          correctOptionIds = graded.correctOptionIds;
+          correctOrder = graded.correctOrder;
+
+          if (selectedOptId || (graded.submittedPayload && !graded.skipped)) {
+            await client.query(
+              `INSERT INTO cultural_quiz_attempt_answers (attempt_id, question_id, selected_option_id, submitted_payload, is_correct, answered_at)
+               VALUES ($1, $2, $3, $4, $5, NOW())`,
+              [
+                attemptRow.id,
+                q.id,
+                selectedOptId || null,
+                graded.submittedPayload ? JSON.stringify(graded.submittedPayload) : null,
+                isCorrect,
+              ],
             );
           }
-          selectedOptId = selectedOpt.id;
-          isCorrect = Boolean(selectedOpt.is_correct);
         }
 
         if (isCorrect) score += 1;
-
-        // Save answer record
-        if (selectedOptId || submittedPayload) {
-          await client.query(
-            `INSERT INTO cultural_quiz_attempt_answers (attempt_id, question_id, selected_option_id, submitted_payload, is_correct, answered_at)
-             VALUES ($1, $2, $3, $4, $5, NOW())`,
-            [
-              attemptRow.id,
-              q.id,
-              selectedOptId || null,
-              submittedPayload ? JSON.stringify(submittedPayload) : null,
-              isCorrect,
-            ],
-          );
-        }
 
         breakdown.push({
           question_id: q.id,
