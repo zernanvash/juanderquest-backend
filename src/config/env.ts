@@ -71,7 +71,15 @@ const rawEnv = cleanEnv(process.env, {
   // prototype by default; named deployment profiles stay closed even if a
   // legacy profile file accidentally says NODE_ENV=development.
   QUEST_FUNDING_ENABLED: bool({ default: questFundingEnabledByDefault() }),
-  SPOT_PHOTO_STORAGE: str({ choices: ['local', 'azure'], default: 'local' }),
+  SPOT_PHOTO_STORAGE: str({ choices: ['local', 'azure', 'r2'], default: 'local' }),
+  // Plan 128.4: Cloudflare R2 (S3-compatible). Secrets come from the operator's private env file.
+  R2_ENDPOINT: str({ default: '' }),
+  R2_ACCESS_KEY_ID: str({ default: '' }),
+  R2_SECRET_ACCESS_KEY: str({ default: '' }),
+  R2_BUCKET: str({ default: 'jdq-media' }),
+  R2_PUBLIC_BASE_URL: str({ default: '' }),
+  // Redirect old /api/v1/uploads/spot-photos/<file> links to R2 once those files are copied there.
+  R2_LEGACY_UPLOAD_REDIRECT: bool({ default: false }),
   AZURE_STORAGE_CONNECTION_STRING: str({ default: '' }),
   AZURE_STORAGE_CONTAINER_NAME: str({ default: 'spot-photos' }),
   LOCAL_UPLOAD_DIR: str({ default: 'uploads/spot-photos' }),
@@ -190,6 +198,18 @@ if (env.NODE_ENV === 'production' && env.SEED_DEVELOPMENT_DATA) {
 
 if (env.SPOT_PHOTO_STORAGE === 'azure' && !env.AZURE_STORAGE_CONNECTION_STRING) {
   throw new Error('AZURE_STORAGE_CONNECTION_STRING is required when SPOT_PHOTO_STORAGE=azure');
+}
+
+if (env.SPOT_PHOTO_STORAGE === 'r2') {
+  const missing = (
+    ['R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_BASE_URL'] as const
+  ).filter((key) => !env[key]);
+  if (missing.length > 0) {
+    throw new Error(`${missing.join(', ')} required when SPOT_PHOTO_STORAGE=r2`);
+  }
+  if (!/^https:\/\/[^/]+/.test(env.R2_PUBLIC_BASE_URL)) {
+    throw new Error('R2_PUBLIC_BASE_URL must be an https URL');
+  }
 }
 
 if (!Number.isInteger(env.PROGRESSION_OUTBOX_WORKER_INTERVAL_MS) || env.PROGRESSION_OUTBOX_WORKER_INTERVAL_MS <= 0) {

@@ -5,6 +5,7 @@ import imageSize from 'image-size';
 import type * as AzureStorageBlob from '@azure/storage-blob';
 import { env } from '../config/env.js';
 import { MediaType } from '../utils/media-mime.js';
+import { R2_CACHE_CONTROL, r2Client, r2Key, r2PublicUrl, s3 } from './r2.js';
 
 // Plan 125c: @azure/storage-blob (~1 s to load) is required only when Azure storage is used.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -23,7 +24,7 @@ export interface SpotMediaSaveResult {
 export type SpotPhotoSaveResult = SpotMediaSaveResult;
 
 export interface SpotPhotoStorageProvider {
-  readonly name: 'local' | 'azure';
+  readonly name: 'local' | 'azure' | 'r2';
   savePhoto(buffer: Buffer, mimeType: string, extension: string, mediaType?: MediaType): Promise<SpotMediaSaveResult>;
   deletePhoto(objectKey: string): Promise<void>;
 }
@@ -170,9 +171,65 @@ export class AzureBlobStorageProvider implements SpotPhotoStorageProvider {
   }
 }
 
-export function getSpotPhotoStorageProvider(): SpotPhotoStorageProvider {
-  if (env.SPOT_PHOTO_STORAGE === 'azure') {
+// Plan 128.4: public spot media on Cloudflare R2, served from R2_PUBLIC_BASE_URL.
+export class R2StorageProvider implements SpotPhotoStorageProvider {
+  readonly name = 'r2' as const;
+
+  async savePhoto(
+    buffer: Buffer,
+    mimeType: string,
+    extension: string,
+    mediaType: MediaType = 'image',
+  ): Promise<SpotMediaSaveResult> {
+    const cleanExt = extension.replace(/^\.+/, '') || (mediaType === 'video' ? 'mp4' : 'jpg');
+    const prefix = mediaType === 'video' ? 'spot_video' : 'spot_photo';
+    const objectKey = `${prefix}_${randomUUID()}.${cleanExt}`;
+
+    await r2Client().send(
+      new (s3().PutObjectCommand)({
+        Bucket: env.R2_BUCKET,
+        Key: r2Key(objectKey),
+        Body: buffer,
+        ContentType: mimeType,
+        CacheControl: R2_CACHE_CONTROL,
+      }),
+    );
+
+    let width = 0;
+    let height = 0;
+    if (mediaType === 'image') {
+      try {
+        const dimensions = imageSize(buffer);
+        width = dimensions.width || 0;
+        height = dimensions.height || 0;
+      } catch (_e) {
+        // Fallback 0
+      }
+    }
+
+    return {
+      object_key: objectKey,
+      url: r2PublicUrl(objectKey),
+      size_bytes: buffer.length,
+      mime_type: mimeType,
+      media_type: mediaType,
+      width,
+      height,
+    };
+  }
+
+  async deletePhoto(objectKey: string): Promise<void> {
+    await r2Client().send(new (s3().DeleteObjectCommand)({ Bucket: env.R2_BUCKET, Key: r2Key(objectKey) }));
+  }
+}
+
+/** The configured provider, or the one a stored asset was saved with (Plan 128.4). */
+export function getSpotPhotoStorageProvider(name: string = env.SPOT_PHOTO_STORAGE): SpotPhotoStorageProvider {
+  if (name === 'azure') {
     return new AzureBlobStorageProvider();
+  }
+  if (name === 'r2') {
+    return new R2StorageProvider();
   }
   return new LocalStorageProvider();
 }

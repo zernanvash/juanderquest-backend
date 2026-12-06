@@ -7,7 +7,7 @@ import { recordActivity } from '../social/activity.js';
 export interface SpotAssetRecord {
   id: string;
   user_id: string;
-  storage_provider: 'local' | 'azure';
+  storage_provider: 'local' | 'azure' | 'r2';
   object_key: string;
   url: string;
   mime_type: string;
@@ -87,24 +87,24 @@ export class SpotAssetStore {
       .map((a) => {
         const attribution = `Photo: ${a.author} / ${a.source === 'commons' ? 'Wikimedia Commons' : a.source}, ${a.license}`;
         return {
-        id: a.id,
-        url: a.variants?.w640 || a.url,
-        variants: a.variants || {},
-        width: a.width,
-        height: a.height,
-        blurhash: a.blurhash ?? null,
-        dominant_color: a.dominant_color ?? null,
-        is_primary: Boolean(a.is_primary),
-        author: a.author!,
-        license: a.license!,
-        license_url: a.license_url ?? null,
-        attribution_url: a.attribution_url ?? null,
-        source: a.source!,
-        attribution,
-        source_name: attribution,
-        source_url: a.attribution_url ?? a.license_url ?? null,
-        mime_type: 'image/webp',
-        media_type: 'image' as const,
+          id: a.id,
+          url: a.variants?.w640 || a.url,
+          variants: a.variants || {},
+          width: a.width,
+          height: a.height,
+          blurhash: a.blurhash ?? null,
+          dominant_color: a.dominant_color ?? null,
+          is_primary: Boolean(a.is_primary),
+          author: a.author!,
+          license: a.license!,
+          license_url: a.license_url ?? null,
+          attribution_url: a.attribution_url ?? null,
+          source: a.source!,
+          attribution,
+          source_name: attribution,
+          source_url: a.attribution_url ?? a.license_url ?? null,
+          mime_type: 'image/webp',
+          media_type: 'image' as const,
         };
       });
   }
@@ -112,7 +112,7 @@ export class SpotAssetStore {
   async createPendingAsset(
     userId: string,
     saveResult: SpotMediaSaveResult,
-    providerName: 'local' | 'azure',
+    providerName: 'local' | 'azure' | 'r2',
   ): Promise<SpotAssetRecord> {
     const id = randomUUID();
     const timestamp = new Date().toISOString();
@@ -272,13 +272,13 @@ export class SpotAssetStore {
 
   async cleanupAbandonedSpotPhotos(expirationHours = 24): Promise<number> {
     const cutoffTime = Date.now() - expirationHours * 60 * 60 * 1000;
-    const storageProvider = getSpotPhotoStorageProvider();
     let count = 0;
 
     for (const asset of Array.from(this.assets.values())) {
       if (asset.status === 'pending' && Date.parse(asset.created_at) < cutoffTime) {
         try {
-          await storageProvider.deletePhoto(asset.object_key);
+          // Plan 128.4: delete through the provider the asset was saved with.
+          await getSpotPhotoStorageProvider(asset.storage_provider).deletePhoto(asset.object_key);
         } catch (_e) {
           // Continue cleanup even if physical deletion throws
         }
