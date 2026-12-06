@@ -1,3 +1,5 @@
+// Plan 128.3: must stay the first import so Sentry instruments everything loaded after it.
+import './instrument.js';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { bootstrap } from './bootstrap.js';

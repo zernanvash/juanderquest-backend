@@ -110,6 +110,19 @@ else
   echo 'RESEND_API_KEY not set: sign-up and password reset emails will not be delivered.' >&2
 fi
 
+# Plan 128.3: Sentry crash reporting. The private file holds SENTRY_DSN_BACKEND=...; it is read,
+# never executed. Without it Sentry stays off. Release = the deployed commit.
+sentry_env="${JDQ_SENTRY_ENV_FILE:-$HOME/.jdq-secrets/jdq-sentry.env}"
+if [ -z "${SENTRY_DSN:-}" ] && [ -f "$sentry_env" ]; then
+  SENTRY_DSN=$(sed -n 's/^SENTRY_DSN_BACKEND=//p' "$sentry_env" | head -n 1 | tr -d '[:space:]')
+fi
+if [ -n "${SENTRY_DSN:-}" ]; then
+  export SENTRY_DSN
+  SENTRY_RELEASE="jdq-backend@$(git -C "$script_dir/.." rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
+  export SENTRY_RELEASE
+  echo "[start] sentry: on ($SENTRY_RELEASE)" >&2
+fi
+
 # Optional non-secret runtime overrides (release runbook Part B.3), e.g. after the
 # Valhalla Philippines rebuild. The file is parsed, never executed, and only the
 # allow-listed keys below are applied. Secrets never belong in this file.
