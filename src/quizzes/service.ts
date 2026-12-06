@@ -695,9 +695,7 @@ export class CulturalQuizService {
 
     if (qType === 'sequence_order') {
       if (submitted.selectedOptionId !== undefined || !Array.isArray(submitted.orderedOptionIds)) {
-        throw new Error(
-          `INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} (sequence_order) requires ordered_option_ids.`,
-        );
+        throw new Error(`INVALID_ANSWER_PAYLOAD: Question ${q.ordinal} (sequence_order) requires ordered_option_ids.`);
       }
       const optionIdsSet = new Set(q.options.map((o: any) => o.id));
       if (submitted.orderedOptionIds.length !== q.options.length) {

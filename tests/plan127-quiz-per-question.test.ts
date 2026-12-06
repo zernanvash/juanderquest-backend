@@ -65,27 +65,21 @@ realPg('Plan 127 WP-4: per-question quiz answers (real PostgreSQL)', () => {
       ],
     }));
 
-    const created = await request(app)
-      .post('/api/v1/admin/quizzes')
-      .set(auth(adminId, 'admin'))
-      .send({
-        destination_id: spotId,
-        title: 'Plan 127 Per-Question Quiz',
-        description: 'Testing per-question reveal.',
-        language: 'en',
-        radius_meters: 200,
-        xp_reward: 25,
-        time_limit_minutes: 30,
-        cooldown_hours: 24,
-        questions,
-      });
+    const created = await request(app).post('/api/v1/admin/quizzes').set(auth(adminId, 'admin')).send({
+      destination_id: spotId,
+      title: 'Plan 127 Per-Question Quiz',
+      description: 'Testing per-question reveal.',
+      language: 'en',
+      radius_meters: 200,
+      xp_reward: 25,
+      time_limit_minutes: 30,
+      cooldown_hours: 24,
+      questions,
+    });
     expect(created.status).toBe(201);
     quizId = created.body.data.quiz.id;
 
-    const pub = await request(app)
-      .post(`/api/v1/admin/quizzes/${quizId}/publish`)
-      .set(auth(adminId, 'admin'))
-      .send();
+    const pub = await request(app).post(`/api/v1/admin/quizzes/${quizId}/publish`).set(auth(adminId, 'admin')).send();
     expect(pub.status).toBe(200);
   });
 
