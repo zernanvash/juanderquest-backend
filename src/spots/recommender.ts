@@ -1243,7 +1243,7 @@ export function rankExploreSpotsPage(store: SpotStore, q: ExploreListQuery): Ran
       (a, b) => b.item.recommendation_score - a.item.recommendation_score || cmpStr(a.item.slug, b.item.slug),
     );
   }
-  const rankedDrafts = isR4Default
+  const blendedDrafts = isR4Default
     ? blendExploreSlots({
         candidates: blendCandidates,
         headLimit: Math.max(DIVERSITY_WINDOW, requestedEnd),
@@ -1263,6 +1263,14 @@ export function rankExploreSpotsPage(store: SpotStore, q: ExploreListQuery): Ran
           ...scored.slice(DIVERSITY_WINDOW),
         ]
       : scored;
+
+  // Plan 126a: in the default feed, spots with a photo come before spots without one (stable, so the
+  // blended order is kept inside each group). Search, filters and other sorts are unchanged.
+  const spotHasPhoto = (d: ScoredDraft) =>
+    Boolean(d.spot.image_url && d.spot.image_url.trim().length > 0) || (store.photoCounts.get(d.spot.id) ?? 0) > 0;
+  const rankedDrafts = shouldDiversify
+    ? [...blendedDrafts.filter(spotHasPhoto), ...blendedDrafts.filter((d) => !spotHasPhoto(d))]
+    : blendedDrafts;
 
   // 8. Materialize RankedSpotItem & populate explainable reasons ONLY for cached head / requested window
   const materializeLimit = Math.min(rankedDrafts.length, Math.max(CACHED_HEAD, requestedEnd));
