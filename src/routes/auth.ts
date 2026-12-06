@@ -30,6 +30,7 @@ import {
   setHomeTownGps,
 } from '../social/homeTown.js';
 import { PANGASINAN_MUNICIPALITIES } from './affiliates.js';
+import { getExplorerLevel } from '../progression/levels.js';
 import { log } from '../utils/logger.js';
 
 const router = Router();
@@ -1763,12 +1764,22 @@ router.get('/auth/me', authenticateToken, async (req: AuthRequest, res: Response
 
   res.setHeader('Cache-Control', 'private, no-store');
   const cosmetics = (await safeCosmeticsFor([user.id])).get(user.id);
+  let explorerXp = 0;
+  const pool = db.usersRepo.getPool();
+  if (pool) {
+    const { rows } = await pool.query<{ explorer_xp: string | number }>(
+      'SELECT explorer_xp FROM progression_totals WHERE user_id = $1',
+      [user.id],
+    );
+    explorerXp = Number(rows[0]?.explorer_xp ?? 0);
+  }
   return res.status(200).json({
     success: true,
     data: {
       ...user,
       home_municipality: await getHomeTown(user.id),
       cosmetics: cosmetics ?? { banner: null, frame: null, title: null, nameColor: null },
+      explorer: getExplorerLevel(explorerXp),
     },
   });
 });
