@@ -97,7 +97,11 @@ describe('App Version Endpoint (OTA Updates)', () => {
       'https://github.com/zernanvash/juanderquest-mobile/releases/download/android-v0.4.8%2B234.1/juanderquest-android-v0.4.8+234.1.apk';
     fs.writeFileSync(
       testVersionFilePath,
-      JSON.stringify({ versionCode: 234, fileName: 'juanderquest-android-v0.4.8+234.1.apk', releaseDownloadUrl: asset }),
+      JSON.stringify({
+        versionCode: 234,
+        fileName: 'juanderquest-android-v0.4.8+234.1.apk',
+        releaseDownloadUrl: asset,
+      }),
       'utf-8',
     );
     const res = await request(app).get('/api/v1/app/download');
