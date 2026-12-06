@@ -91,4 +91,27 @@ describe('App Version Endpoint (OTA Updates)', () => {
       expect(res.headers['content-disposition']).toMatch(/juanderquest-.*\.apk/);
     }
   }, 30000);
+
+  it('Plan 128.1: GET /api/v1/app/download redirects to the GitHub release asset when version.json names one', async () => {
+    const asset =
+      'https://github.com/zernanvash/juanderquest-mobile/releases/download/android-v0.4.8%2B234.1/juanderquest-android-v0.4.8+234.1.apk';
+    fs.writeFileSync(
+      testVersionFilePath,
+      JSON.stringify({ versionCode: 234, fileName: 'juanderquest-android-v0.4.8+234.1.apk', releaseDownloadUrl: asset }),
+      'utf-8',
+    );
+    const res = await request(app).get('/api/v1/app/download');
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(asset);
+  });
+
+  it('Plan 128.1: ignores a releaseDownloadUrl outside our GitHub releases', async () => {
+    fs.writeFileSync(
+      testVersionFilePath,
+      JSON.stringify({ versionCode: 234, fileName: 'x.apk', releaseDownloadUrl: 'https://evil.example/x.apk' }),
+      'utf-8',
+    );
+    const res = await request(app).get('/api/v1/app/download');
+    expect(res.headers.location ?? '').not.toContain('evil.example');
+  });
 });

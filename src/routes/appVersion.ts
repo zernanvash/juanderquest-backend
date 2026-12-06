@@ -10,6 +10,8 @@ export const appVersionRouter = Router();
 const appSettingsService = new SettingsService();
 const LATEST_ANDROID_APK =
   'https://github.com/zernanvash/juanderquest-mobile/releases/latest/download/juanderquest-latest.apk';
+// Plan 128.1: /app/download redirects only to our own GitHub release assets.
+const RELEASE_ASSET_PREFIX = 'https://github.com/zernanvash/juanderquest-mobile/releases/download/';
 
 export interface ContentManifestMetadata {
   version: string;
@@ -35,6 +37,8 @@ export interface AppVersionData {
   updatePolicy?: 'optional' | 'mandatory' | 'silent';
   sha256?: string;
   sizeBytes?: number;
+  /** Plan 128.1: the GitHub release asset; /app/download redirects here instead of streaming from this host. */
+  releaseDownloadUrl?: string;
   signingKeyGeneration?: number;
   legacyInstallRequiresReinstall?: boolean;
   content?: ContentManifestMetadata;
@@ -142,6 +146,10 @@ export const getLatestAppVersion = (): AppVersionData => {
         updatePolicy: parsed.updatePolicy || (isForce ? 'mandatory' : 'optional'),
         sha256: parsed.sha256,
         sizeBytes: typeof parsed.sizeBytes === 'number' ? parsed.sizeBytes : undefined,
+        releaseDownloadUrl:
+          typeof parsed.releaseDownloadUrl === 'string' && parsed.releaseDownloadUrl.startsWith(RELEASE_ASSET_PREFIX)
+            ? parsed.releaseDownloadUrl
+            : undefined,
         signingKeyGeneration: typeof parsed.signingKeyGeneration === 'number' ? parsed.signingKeyGeneration : undefined,
         legacyInstallRequiresReinstall:
           typeof parsed.legacyInstallRequiresReinstall === 'boolean'
@@ -248,6 +256,12 @@ appVersionRouter.get('/app/version', async (_req: Request, res: Response) => {
 appVersionRouter.get('/app/download', (_req: Request, res: Response) => {
   const versionData = getLatestAppVersion();
   const targetFileName = versionData.fileName || `juanderquest-alpha-${versionData.commitHash}.apk`;
+
+  // Plan 128.1: send the 84 MB APK from GitHub's CDN, not through this host and its tunnel.
+  // The app checks the SHA-256 from /app/version, so the bytes are verified either way.
+  if (versionData.releaseDownloadUrl) {
+    return res.redirect(302, versionData.releaseDownloadUrl);
+  }
 
   // Serve strictly promoted, immutable release APKs.
   // Never serve debug or unverified development artifacts.
