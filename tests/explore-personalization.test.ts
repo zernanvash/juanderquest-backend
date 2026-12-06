@@ -29,6 +29,9 @@ describe('Plan 80: ExploreRanker v2 Personalization, Home Town, Privacy & Divers
   beforeEach(async () => {
     setPool(null);
     clearExploreRankingCache();
+    // These tests measure personalization; give every seed spot a photo so Plan 126a's
+    // photo-first rule does not reorder them.
+    for (const s of spotStore.spots) if (!s.image_url) s.image_url = 'https://example.com/seed.jpg';
 
     // Ensure test users exist in memory db
     const now = new Date().toISOString();
