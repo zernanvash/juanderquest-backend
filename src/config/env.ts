@@ -201,9 +201,9 @@ if (env.SPOT_PHOTO_STORAGE === 'azure' && !env.AZURE_STORAGE_CONNECTION_STRING) 
 }
 
 if (env.SPOT_PHOTO_STORAGE === 'r2') {
-  const missing = (['R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_BASE_URL'] as const).filter(
-    (key) => !env[key],
-  );
+  const missing = (
+    ['R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_BASE_URL'] as const
+  ).filter((key) => !env[key]);
   if (missing.length > 0) {
     throw new Error(`${missing.join(', ')} required when SPOT_PHOTO_STORAGE=r2`);
   }

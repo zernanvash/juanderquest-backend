@@ -106,7 +106,8 @@ const uploadDir = path.resolve(process.cwd(), env.LOCAL_UPLOAD_DIR || 'uploads/s
 // Plan 128.4: once the old files are copied to R2, send old links there (photo bytes leave the tunnel).
 if (env.SPOT_PHOTO_STORAGE === 'r2' && env.R2_LEGACY_UPLOAD_REDIRECT) {
   // Covers uploads (<file>) and catalog photos (catalog/<dir>/<file>); every segment is a plain name.
-  const legacyUpload = /^\/api\/v1\/uploads\/spot-photos\/((?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/){0,2}[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
+  const legacyUpload =
+    /^\/api\/v1\/uploads\/spot-photos\/((?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/){0,2}[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
   app.get(legacyUpload, (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.redirect(301, r2PublicUrl((req.params as unknown as string[])[0]));
