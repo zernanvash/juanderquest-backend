@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type * as AzureStorageBlob from '@azure/storage-blob';
 import { env } from '../config/env.js';
+import { r2Client, s3 } from '../storage/r2.js';
 import { getPool, MIGRATIONS } from '../db/pool.js';
 
 // Plan 125c: @azure/storage-blob (~1 s to load) is required only when Azure storage is used.
@@ -82,6 +83,15 @@ async function probeStorage(): Promise<void> {
     const stat = await fs.promises.stat(uploadDir);
     if (!stat.isDirectory()) throw new Error('Local upload path is not a directory');
     await fs.promises.access(uploadDir, fs.constants.R_OK | fs.constants.W_OK);
+    return;
+  }
+
+  if (env.SPOT_PHOTO_STORAGE === 'r2') {
+    await withTimeout(
+      r2Client().send(new (s3().HeadBucketCommand)({ Bucket: env.R2_BUCKET })),
+      1500,
+      'R2 readiness check',
+    );
     return;
   }
 

@@ -123,6 +123,23 @@ if [ -n "${SENTRY_DSN:-}" ]; then
   echo "[start] sentry: on ($SENTRY_RELEASE)" >&2
 fi
 
+# Plan 128.4: public spot media on Cloudflare R2. The private file holds R2_ENDPOINT, R2_ACCESS_KEY_ID,
+# R2_SECRET_ACCESS_KEY, R2_BUCKET and R2_PUBLIC_BASE_URL lines; it is read, never executed. Without it
+# uploads stay on the local disk. Rollback = move the file away + restart.
+r2_env="${JDQ_R2_ENV_FILE:-$HOME/.jdq-secrets/jdq-r2.env}"
+if [ -f "$r2_env" ]; then
+  for key in R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_BASE_URL; do
+    value=$(sed -n "s/^$key=//p" "$r2_env" | head -n 1 | tr -d '[:space:]')
+    if [ -z "$value" ]; then
+      echo "[start] $r2_env has no $key line; refusing to start." >&2
+      exit 1
+    fi
+    export "$key=$value"
+  done
+  export SPOT_PHOTO_STORAGE=r2
+  echo "[start] spot media: r2 ($R2_PUBLIC_BASE_URL)" >&2
+fi
+
 # Optional non-secret runtime overrides (release runbook Part B.3), e.g. after the
 # Valhalla Philippines rebuild. The file is parsed, never executed, and only the
 # allow-listed keys below are applied. Secrets never belong in this file.
@@ -133,7 +150,7 @@ if [ -f "$overrides" ]; then
     value=$(printf '%s' "$value" | tr -d '\r')
     case "$key" in
       ''|'#'*) continue ;;
-      ALLOW_DEMO_LOGIN|VALHALLA_URL|VALHALLA_COVERAGE_BBOX|VALHALLA_COVERAGE_LABEL|QUEST_FUNDING_ENABLED)
+      ALLOW_DEMO_LOGIN|VALHALLA_URL|VALHALLA_COVERAGE_BBOX|VALHALLA_COVERAGE_LABEL|QUEST_FUNDING_ENABLED|R2_LEGACY_UPLOAD_REDIRECT)
         export "$key=$value"
         echo "[start] runtime override applied: $key" >&2 ;;
       *)

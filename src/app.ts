@@ -63,6 +63,7 @@ import { publicReadCache } from './middleware/publicReadCache.js';
 import path from 'path';
 import { requestTracingMiddleware } from './middleware/observability.js';
 import { validateAndParseCorsOrigin } from './config/cors.js';
+import { r2PublicUrl } from './storage/r2.js';
 
 export const app = express();
 
@@ -102,6 +103,15 @@ app.use('/api/v1', (req, res, next) => {
 
 // Serve local upload files
 const uploadDir = path.resolve(process.cwd(), env.LOCAL_UPLOAD_DIR || 'uploads/spot-photos');
+// Plan 128.4: once the old files are copied to R2, send old links there (photo bytes leave the tunnel).
+if (env.SPOT_PHOTO_STORAGE === 'r2' && env.R2_LEGACY_UPLOAD_REDIRECT) {
+  // Covers uploads (<file>) and catalog photos (catalog/<dir>/<file>); every segment is a plain name.
+  const legacyUpload = /^\/api\/v1\/uploads\/spot-photos\/((?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/){0,2}[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
+  app.get(legacyUpload, (req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.redirect(301, r2PublicUrl((req.params as unknown as string[])[0]));
+  });
+}
 app.use('/api/v1/uploads/spot-photos', express.static(uploadDir));
 
 // Serve local downloads folder if present
