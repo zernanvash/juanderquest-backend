@@ -1,11 +1,15 @@
 import http from 'http';
 import type { AddressInfo } from 'net';
+import request from 'supertest';
 import WebSocket from 'ws';
 import { app } from '../src/app.js';
 import { db } from '../src/db/index.js';
 import { signSessionToken } from '../src/auth/tokens.js';
+import { sessionCookieName } from '../src/auth/sessionCookie.js';
+import { invalidateSessionScopeCache } from '../src/middleware/auth.js';
 import { attachRealtime, REALTIME_PATH } from '../src/realtime/server.js';
-import { publishBroadcast } from '../src/realtime/bus.js';
+import { publishBroadcast, publishToUser } from '../src/realtime/bus.js';
+import { clearWsTicketsForTest, issueWsTicket } from '../src/realtime/tickets.js';
 import { notify } from '../src/social/notify.js';
 
 type Msg = Record<string, any>;
@@ -122,5 +126,62 @@ describe('realtime WebSocket endpoint', () => {
         wrong.on('error', reject);
       }),
     ).rejects.toBeTruthy();
+  });
+
+  it('issues a single-use WS ticket for cookie-authed clients and pushes points/notifications', async () => {
+    clearWsTicketsForTest();
+    const unauth = await request(app).post('/api/v1/auth/ws-ticket');
+    expect(unauth.status).toBe(401);
+
+    const cookieHeader = `${sessionCookieName()}=${signSessionToken(user)}`;
+    const ticketRes = await request(app)
+      .post('/api/v1/auth/ws-ticket')
+      .set('Cookie', cookieHeader)
+      .set('Origin', 'http://127.0.0.1:3000');
+    expect(ticketRes.status).toBe(200);
+    expect(ticketRes.body.success).toBe(true);
+    const ticket = ticketRes.body.data.ticket as string;
+    expect(typeof ticket).toBe('string');
+    expect(ticket.length).toBeGreaterThanOrEqual(32);
+
+    const client = open(url);
+    await client.opened;
+    client.socket.send(JSON.stringify({ type: 'auth', ticket }));
+    await client.next('ready');
+
+    publishToUser(user.id, { type: 'points', balance: 500, delta: 25 });
+    const pts = await client.next('points');
+    expect(pts).toEqual({ type: 'points', balance: 500, delta: 25 });
+
+    // Replaying the same single-use ticket must be rejected (4401).
+    const replay = open(url);
+    await replay.opened;
+    replay.socket.send(JSON.stringify({ type: 'auth', ticket }));
+    expect(await replay.closed).toBe(4401);
+
+    client.socket.close();
+    await client.closed;
+  });
+
+  it('rejects WS tickets for revoked session_epoch or suspended users with 4401', async () => {
+    const staleTicket = issueWsTicket(user.id, (user.session_epoch ?? 0) + 99).ticket;
+    const staleSock = open(url);
+    await staleSock.opened;
+    staleSock.socket.send(JSON.stringify({ type: 'auth', ticket: staleTicket }));
+    expect(await staleSock.closed).toBe(4401);
+
+    const prevSuspended = user.suspended_at;
+    user.suspended_at = new Date().toISOString();
+    invalidateSessionScopeCache(user.id);
+    try {
+      const suspendedTicket = issueWsTicket(user.id, user.session_epoch ?? 0).ticket;
+      const suspendedSock = open(url);
+      await suspendedSock.opened;
+      suspendedSock.socket.send(JSON.stringify({ type: 'auth', ticket: suspendedTicket }));
+      expect(await suspendedSock.closed).toBe(4401);
+    } finally {
+      user.suspended_at = prevSuspended;
+      invalidateSessionScopeCache(user.id);
+    }
   });
 });

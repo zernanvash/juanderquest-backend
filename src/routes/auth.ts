@@ -31,6 +31,7 @@ import {
 } from '../social/homeTown.js';
 import { PANGASINAN_MUNICIPALITIES } from './affiliates.js';
 import { getExplorerLevel } from '../progression/levels.js';
+import { issueWsTicket } from '../realtime/tickets.js';
 import { log } from '../utils/logger.js';
 
 const router = Router();
@@ -1902,6 +1903,24 @@ router.post('/me/tutorials/:key/seen', authenticateToken, async (req: AuthReques
   }
   return res.json({ success: true, data: { seen } });
 });
+
+// Plan 129 WP-2: issue a 30s single-use WebSocket ticket for cookie-authed web clients.
+router.post(
+  '/auth/ws-ticket',
+  authenticateToken,
+  rateLimit({ policyId: 'auth-ws-ticket', windowMs: 60_000, max: 60, keyStrategy: 'actor' }),
+  (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const { ticket, expiresInMs } = issueWsTicket(req.user!.id, req.user!.sep ?? 0);
+    return res.status(200).json({
+      success: true,
+      data: {
+        ticket,
+        expires_in_ms: expiresInMs,
+      },
+    });
+  },
+);
 
 forwardAsyncRouteErrors(router);
 
