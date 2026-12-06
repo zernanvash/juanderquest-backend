@@ -960,7 +960,10 @@ async function queryStandings(campaignId: string, allowTest: boolean) {
         [campaignId],
       )
     ).rows[0];
-    if (result) return { campaign, standings: result.standings, result };
+    if (result) {
+      const standings = await withoutRemovedSpots(pool(), result.standings);
+      return { campaign, standings, result: { ...result, standings } };
+    }
   }
   const rows = (
     await pool().query(
@@ -995,6 +998,27 @@ async function queryStandings(campaignId: string, allowTest: boolean) {
     standings: shaped,
     result: null,
   };
+}
+
+// Owner 2026-12-06: a finished vote keeps a saved copy of its standings. Hide rows whose spot was removed
+// from the catalog since (not published, or suppressed), like live votes already do.
+export async function withoutRemovedSpots<T>(
+  db: { query: (text: string, values: unknown[]) => Promise<{ rows: { id: string }[] }> },
+  standings: T[] | null | undefined,
+): Promise<T[]> {
+  if (!Array.isArray(standings) || standings.length === 0) return standings ?? [];
+  const ids = standings
+    .map((row) => (row as { spot_id?: unknown }).spot_id)
+    .filter((id): id is string => typeof id === 'string');
+  const live = new Set(
+    (
+      await db.query(
+        "SELECT id FROM spots WHERE id = ANY($1::text[]) AND status = 'published' AND recommendation_suppressed = FALSE",
+        [ids],
+      )
+    ).rows.map((row) => row.id),
+  );
+  return standings.filter((row) => live.has(String((row as { spot_id?: unknown }).spot_id)));
 }
 
 const standingsInFlight = new Map<string, Promise<Awaited<ReturnType<typeof queryStandings>>>>();

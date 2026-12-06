@@ -83,6 +83,11 @@ describe('JuanChoice monthly overview', () => {
     expect(overview.previous?.valid_ballots).toBe(2);
     expect(overview.availability.voting_enabled).toBe(false);
     expect(overview.availability.reason).toBe('SCHEDULE_PAUSED');
+    expect(overview.previous?.standings).toHaveLength(1);
+    // Owner 2026-12-06: a spot removed from the catalog after the vote no longer shows in its results.
+    await fixture.pool.query("UPDATE spots SET status='unpublished' WHERE id='monthly-spot'");
+    expect((await getMonthlyOverview('pangasinan')).previous?.standings).toEqual([]);
+    await fixture.pool.query("UPDATE spots SET status='published' WHERE id='monthly-spot'");
     await fixture.pool.query('UPDATE juanchoice_schedules SET enabled=TRUE WHERE id=$1', [schedule.id]);
     (env as any).JUANCHOICE_ENABLED = false;
     expect((await getMonthlyOverview('pangasinan')).availability.reason).toBe('FEATURE_DISABLED');

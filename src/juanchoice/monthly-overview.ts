@@ -1,7 +1,7 @@
 import { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
 import { env } from '../config/env.js';
-import { JuanChoiceError } from './service.js';
+import { JuanChoiceError, withoutRemovedSpots } from './service.js';
 import { getActiveJuanChoicePerks } from './perks.js';
 import { isoWeekKey } from './weekly-policy.js';
 
@@ -71,6 +71,7 @@ async function queryMonthlyOverview(regionKey: string, isTest: boolean) {
           [schedule.id],
         )
       ).rows[0] ?? null;
+    if (previous) previous.standings = await withoutRemovedSpots(client, previous.standings);
     // Plan 65: the destination(s) reigning this week (elected last week) and their live perks.
     const reignRow =
       (
