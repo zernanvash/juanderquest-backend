@@ -136,6 +136,29 @@ async function loadBadge(tokenId: string) {
 
 const publicLimit = rateLimit({ policyId: 'chain:badge-metadata', windowMs: 60_000, max: 120 });
 
+/** Plan 134: Public test-network & contract metadata for Web & Mobile Blockchain Hubs. No secrets. */
+chainBadgesRouter.get('/chain/info', publicLimit, (_req, res) => {
+  const config = getChainConfig();
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.json({
+    success: true,
+    data: {
+      chainId: config.chainId,
+      name: config.name,
+      currency: config.currency,
+      isTestnet: config.chainId === 80002 || config.chainId === 84532,
+      explorer: config.explorer,
+      confirmations: config.confirmations,
+      mintingEnabled: env.CHAIN_BADGE_MINTING_ENABLED,
+      contracts: {
+        token: config.contracts.token,
+        distributor: config.contracts.distributor,
+        badge: config.contracts.badge,
+      },
+    },
+  });
+});
+
 /** ERC-721 metadata (tokenURI). Public: wallets and explorers fetch it. No traveler data. */
 chainBadgesRouter.get('/chain/badges/:tokenId', publicLimit, async (req, res) => {
   const tokenId = String(req.params.tokenId);
