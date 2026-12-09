@@ -87,6 +87,7 @@ describe('production demo login hardening', () => {
   const stamp = Date.now();
   const adminSeed = `rel-admin-${stamp}`;
   const travelerSeed = `rel-traveler-${stamp}`;
+  const testTravelerSeed = `rel-test-traveler-${stamp}`;
 
   beforeAll(() => {
     db.users.push({
@@ -106,6 +107,15 @@ describe('production demo login hardening', () => {
       role: 'user',
       demo_points: 0,
       is_test: false,
+    } as any);
+    db.users.push({
+      id: `${testTravelerSeed}-id`,
+      seed_id: testTravelerSeed,
+      display_name: 'Rel Test Traveler',
+      email: `${testTravelerSeed}@x.test`,
+      role: 'user',
+      demo_points: 0,
+      is_test: true,
     } as any);
   });
   afterEach(() => {
@@ -137,9 +147,16 @@ describe('production demo login hardening', () => {
     expect(after).toBe(before);
   });
 
-  it('still allows an existing traveler account when demo login is deliberately enabled', async () => {
+  // Plan 133 §1.5: even with the flag on, production only signs in flagged test travelers.
+  it('refuses a real traveler account in production even when demo login is enabled', async () => {
     liveConfig();
     const res = await request(app).post('/api/v1/auth/demo-login').send({ seed_id: travelerSeed });
+    expect([res.status, res.body.error?.code]).toEqual([403, 'DEMO_LOGIN_RESERVED']);
+  });
+
+  it('still allows a flagged test traveler when demo login is deliberately enabled', async () => {
+    liveConfig();
+    const res = await request(app).post('/api/v1/auth/demo-login').send({ seed_id: testTravelerSeed });
     expect(res.status).toBe(200);
     expect(res.body.data.user.role).toBe('user');
   });
