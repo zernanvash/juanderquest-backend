@@ -73,6 +73,14 @@ app.set('trust proxy', 'loopback');
 // Structured logging & Request ID tracing
 app.use(requestTracingMiddleware);
 
+// Plan 133 §1.5: defense-in-depth headers on every response, including the static upload folder.
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
 export const parseCorsOrigin = (value: string): string | string[] => {
   const parsed = validateAndParseCorsOrigin(value, env.NODE_ENV, env.JUANCHOICE_PRESENTATION_MODE);
   return parsed.isWildcard ? '*' : parsed.origins;

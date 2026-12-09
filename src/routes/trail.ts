@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { validateRequest } from '../middleware/validate.js';
+import { rateLimit } from '../middleware/rateLimit.js';
 import { planTrailCorridor, PANGASINAN_SERVICE_AREA, TravelCosting } from '../services/trail.js';
 
 export const trailRouter = Router();
@@ -38,7 +39,9 @@ trailRouter.get('/trail/service-area', (_req: Request, res: Response) => {
 });
 
 // POST /api/v1/trail/plan
-trailRouter.post('/trail/plan', validateRequest(TrailPlanSchema), async (req: Request, res: Response) => {
+// Plan 133 §1.4: corridor planning fans out to Valhalla; per-IP throttle.
+const trailPlanLimit = rateLimit({ policyId: 'trail:plan', windowMs: 60_000, max: 30 });
+trailRouter.post('/trail/plan', trailPlanLimit, validateRequest(TrailPlanSchema), async (req: Request, res: Response) => {
   try {
     const plan = await planTrailCorridor({
       start: req.body.start,

@@ -1,8 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { calculateRoute, getValhallaCoverage, TravelCosting } from '../services/routing.js';
+import { rateLimit } from '../middleware/rateLimit.js';
 
 const routesRouter = Router();
+
+// Plan 133 §1.4: each route call hits Valhalla; per-IP throttle (route-level, the router is mounted on /api/v1).
+const routeCalcLimit = rateLimit({ policyId: 'routes:calc', windowMs: 60_000, max: 60 });
 
 routesRouter.get('/routes/coverage', (_req: Request, res: Response) => {
   try {
@@ -53,7 +57,7 @@ const RouteBodySchema = z.object({
 /**
  * GET /api/v1/routes?start_lat=16.04&start_lng=120.33&end_lat=16.02&end_lng=120.23&costing=auto
  */
-routesRouter.get('/routes', async (req: Request, res: Response) => {
+routesRouter.get('/routes', routeCalcLimit, async (req: Request, res: Response) => {
   const parsed = RouteQuerySchema.safeParse(req.query);
   if (!parsed.success) {
     return res.status(400).json({
@@ -96,7 +100,7 @@ routesRouter.get('/routes', async (req: Request, res: Response) => {
 /**
  * POST /api/v1/routes
  */
-routesRouter.post('/routes', async (req: Request, res: Response) => {
+routesRouter.post('/routes', routeCalcLimit, async (req: Request, res: Response) => {
   const parsed = RouteBodySchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({

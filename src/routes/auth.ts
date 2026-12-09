@@ -622,6 +622,22 @@ router.post(
           // before linking Google and marking the email verified. Whoever created the password never proved they own the email.
           const isUnverified = emailAccount ? !emailAccount.is_verified : true;
           await db.identityService.linkGoogleToAccount(user.id, profile.sub, email, isUnverified);
+          if (isUnverified) {
+            // Plan 133 §1.1: linkGoogleToAccount bumped session_epoch and cleared the wallet (in its
+            // transaction on PostgreSQL), so older JWTs now fail; reload so the new token carries the new epoch.
+            if (db.usersRepo.getPool()) {
+              const fresh = await db.usersRepo.findById(user.id);
+              if (fresh) {
+                user = fresh;
+                const memIdx = db.users.findIndex((u) => u.id === fresh.id);
+                if (memIdx >= 0) db.users[memIdx] = fresh;
+              }
+            } else {
+              user.wallet_address = null;
+              user.session_epoch = (user.session_epoch ?? 0) + 1;
+            }
+            invalidateSessionScopeCache(user.id);
+          }
         }
       } else {
         if (req.body.terms_accepted !== true || req.body.age_eligibility_declared !== true) {
@@ -1041,6 +1057,16 @@ router.post(
     }
 
     try {
+      // Plan 133 §1.1: an account whose email was never verified can't bind a wallet (pre-hijacking guard).
+      if (await db.identityService.hasOnlyUnverifiedEmails(req.user!.id)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'EMAIL_VERIFICATION_REQUIRED',
+            message: 'Verify your email before linking a wallet.',
+          },
+        });
+      }
       const existingUser = await db.findUserByWalletAddressDurable(address);
       if (existingUser && existingUser.id !== req.user!.id) {
         return res.status(409).json({
@@ -1545,7 +1571,8 @@ router.post(
       });
     }
 
-    if (isProduction && user.role !== 'user') {
+    // Plan 133 §1.5: in production only flagged test travelers, even if the flag is switched on by mistake.
+    if (isProduction && (user.role !== 'user' || !user.is_test)) {
       return res.status(403).json({
         success: false,
         error: {

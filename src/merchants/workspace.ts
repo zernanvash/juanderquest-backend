@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { Pool } from 'pg';
-import { calculateHaversineDistance } from '../db/index.js';
+import { calculateHaversineDistance, db } from '../db/index.js';
 import { canonicalSettings } from '../settings/schema.js';
 import { customerLabel } from '../suki/codes.js';
 
@@ -325,6 +325,10 @@ export async function revokeMerchantStaff(pool: Pool, actorId: string, staffUser
       RETURNING id, user_id, role, status, updated_at`,
     [ctx.merchantId, staffUserId],
   );
+  // Plan 133 §1.2: keep the in-memory mirror in step (used when no pool is configured).
+  for (const m of db.listMerchantMemberships(ctx.merchantId)) {
+    if (m.user_id === staffUserId) m.status = 'revoked';
+  }
   return {
     ...updated.rows[0],
     updated_at: new Date(updated.rows[0].updated_at).toISOString(),

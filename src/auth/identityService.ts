@@ -137,6 +137,14 @@ export class UnifiedIdentityService {
         await client.query('BEGIN');
         if (removePasswordIfUnverified) {
           await client.query('DELETE FROM password_credentials WHERE user_id = $1', [userId]);
+          // Plan 133 §1.1: sessions and wallets created before anyone proved the email are revoked too.
+          await client.query(
+            `UPDATE users
+                SET session_epoch = COALESCE(session_epoch, 0) + 1, wallet_address = NULL, updated_at = NOW()
+              WHERE id = $1`,
+            [userId],
+          );
+          await client.query(`DELETE FROM auth_identities WHERE user_id = $1 AND provider = 'wallet'`, [userId]);
         }
         await client.query(
           `INSERT INTO auth_identities (id, user_id, provider, provider_subject, created_at, updated_at)
@@ -160,6 +168,9 @@ export class UnifiedIdentityService {
     } else {
       if (removePasswordIfUnverified) {
         this.inMemoryPasswords.delete(userId);
+        this.inMemoryIdentities = this.inMemoryIdentities.filter(
+          (i) => !(i.user_id === userId && i.provider === 'wallet'),
+        );
       }
       await this.linkIdentity(userId, 'google', cleanSubject);
       await this.markEmailVerified(cleanEmail);
@@ -327,6 +338,21 @@ export class UnifiedIdentityService {
       return (res.rowCount ?? 0) > 0;
     }
     return this.inMemoryIdentities.some((i) => i.user_id === userId && i.provider === 'google');
+  }
+
+  /** True when the user has account emails but none is verified (Plan 133 §1.1: no wallet bind before verification). */
+  async hasOnlyUnverifiedEmails(userId: string): Promise<boolean> {
+    if (this.pool) {
+      const res = await this.pool.query<{ total: number; verified: number }>(
+        `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_verified)::int AS verified
+           FROM account_emails WHERE user_id = $1`,
+        [userId],
+      );
+      const row = res.rows[0];
+      return Boolean(row && row.total > 0 && row.verified === 0);
+    }
+    const rows = this.inMemoryEmails.filter((e) => e.user_id === userId);
+    return rows.length > 0 && !rows.some((e) => e.is_verified);
   }
 
   async hasVerifiedPrimaryEmail(userId: string, fallbackEmail?: string | null): Promise<boolean> {

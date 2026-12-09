@@ -59,6 +59,12 @@ import { scheduleNearbyQuestAnnouncement } from '../social/nearbyQuest.js';
 import { publishBroadcast } from '../realtime/bus.js';
 
 const router = Router();
+
+// Plan 133 §1.3: guests act under an `anon:` namespace so a forged X-Device-Id can never act as a
+// real account (user ids are never prefixed); the raw X-Forwarded-For header is no longer trusted.
+const likeActorId = (req: AuthRequest): string =>
+  req.user?.id ?? `anon:${String(req.headers['x-device-id'] || req.ip || 'unknown').slice(0, 64)}`;
+
 const csv = (value: unknown) =>
   typeof value === 'string' && value
     ? value
@@ -203,8 +209,7 @@ router.get('/spots', optionalAuthenticateToken, checkQAAuthorization, async (req
         ? MAX_SPOT_PAGE
         : DEFAULT_SPOT_PAGE;
   const pageOffset = offset !== undefined ? Math.max(0, Math.floor(offset)) : 0;
-  const actorId =
-    req.user?.id || (req.headers['x-device-id'] as string) || (req.headers['x-forwarded-for'] as string) || req.ip;
+  const actorId = likeActorId(req);
   const localPartnerOnly = req.query.local_partner === 'true';
   if (localPartnerOnly && !env.MARKETPLACE_ENABLED) {
     return res.json({
@@ -357,8 +362,7 @@ router.get('/spots/highlights', optionalAuthenticateToken, (req: AuthRequest, re
 router.get('/spots/trending', optionalAuthenticateToken, checkQAAuthorization, (req: AuthRequest, res) => {
   const allowTest = isAuthorizedQA(req);
   if (allowTest) res.set('X-Robots-Tag', 'noindex, nofollow');
-  const actorId =
-    req.user?.id || (req.headers['x-device-id'] as string) || (req.headers['x-forwarded-for'] as string) || req.ip;
+  const actorId = likeActorId(req);
   res.json({
     success: true,
     data: spotStore
@@ -412,8 +416,7 @@ router.get('/spots/:slug/alternatives', optionalAuthenticateToken, checkQAAuthor
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Spot not found.' } });
   const requested = numeric(req.query.limit);
   const limit = requested === undefined ? 3 : Math.max(1, Math.min(5, Math.floor(requested)));
-  const actorId =
-    req.user?.id || (req.headers['x-device-id'] as string) || (req.headers['x-forwarded-for'] as string) || req.ip;
+  const actorId = likeActorId(req);
   return res.json({
     success: true,
     data: spotStore.alternatives(source, actorId, limit),
@@ -445,8 +448,7 @@ router.get('/spots/:slug', optionalAuthenticateToken, checkQAAuthorization, asyn
   if (spot.is_test) {
     res.set('X-Robots-Tag', 'noindex, nofollow');
   }
-  const actorId =
-    req.user?.id || (req.headers['x-device-id'] as string) || (req.headers['x-forwarded-for'] as string) || req.ip;
+  const actorId = likeActorId(req);
   const pool = getPool();
   const attached = Array.from(assetStore.assets.values())
     .filter((a) => a.spot_id === spot.id && a.status === 'attached')
@@ -583,15 +585,12 @@ router.delete('/spots/:id/save', authenticateToken, (req: AuthRequest, res) =>
   res.json({ success: true, data: { saved: spotStore.interact(req.user!.id, req.params.id, 'save', false) } }),
 );
 
-router.put('/spots/:id/like', optionalAuthenticateToken, (req: AuthRequest, res) => {
+const likeRateLimit = rateLimit({ policyId: 'spots:like', windowMs: 60_000, max: 60, keyStrategy: 'actor_or_ip' });
+
+router.put('/spots/:id/like', optionalAuthenticateToken, likeRateLimit, (req: AuthRequest, res) => {
   const spot = spotStore.spots.find((item) => item.id === req.params.id || item.slug === req.params.id);
   if (!spot) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Spot not found.' } });
-  const actorId =
-    req.user?.id ||
-    (req.headers['x-device-id'] as string) ||
-    (req.headers['x-forwarded-for'] as string) ||
-    req.ip ||
-    'anon';
+  const actorId = likeActorId(req);
   spotStore.interact(String(actorId), spot.id, 'like', true);
   return res.json({
     success: true,
@@ -599,15 +598,10 @@ router.put('/spots/:id/like', optionalAuthenticateToken, (req: AuthRequest, res)
   });
 });
 
-router.delete('/spots/:id/like', optionalAuthenticateToken, (req: AuthRequest, res) => {
+router.delete('/spots/:id/like', optionalAuthenticateToken, likeRateLimit, (req: AuthRequest, res) => {
   const spot = spotStore.spots.find((item) => item.id === req.params.id || item.slug === req.params.id);
   if (!spot) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Spot not found.' } });
-  const actorId =
-    req.user?.id ||
-    (req.headers['x-device-id'] as string) ||
-    (req.headers['x-forwarded-for'] as string) ||
-    req.ip ||
-    'anon';
+  const actorId = likeActorId(req);
   spotStore.interact(String(actorId), spot.id, 'like', false);
   return res.json({
     success: true,
@@ -1838,13 +1832,8 @@ router.post(
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Destination not found.' } });
     }
 
-    const userId =
-      req.user?.id ||
-      (req.headers['x-device-id'] as string) ||
-      (req.headers['x-forwarded-for'] as string) ||
-      req.ip ||
-      'anon';
-    const result = fieldLogStore.toggleHelpful(spot.id, req.params.logId, String(userId));
+    const userId = likeActorId(req);
+    const result = fieldLogStore.toggleHelpful(spot.id, req.params.logId, userId);
     if (!result) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Field log not found.' } });
     }

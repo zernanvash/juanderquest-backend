@@ -106,30 +106,71 @@ function handleWorkspaceError(res: Response, err: unknown) {
   });
 }
 
-// Middleware: Require Caller to be an active owner of a merchant
-async function requireMerchantOwner(req: AuthRequest, res: Response, next: () => void) {
-  const userId = req.user?.id;
-  if (!userId) {
-    return res
-      .status(401)
-      .json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
-  }
+// Middleware factory: caller must be an active member of an active merchant (owners only when ownerOnly).
+// Plan 133 §1.2: membership and role come from PostgreSQL (like /merchant/vouchers), so staff can't use
+// owner-only mutations and revoked staff lose access at once; the in-memory store is used only without a pool.
+function merchantGuard(ownerOnly: boolean) {
+  return async (req: AuthRequest, res: Response, next: () => void) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res
+        .status(401)
+        .json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+    }
 
-  const membershipInfo = db.getMerchantMembershipForUser(userId);
-  if (!membershipInfo) {
-    return res.status(403).json({
-      success: false,
-      error: {
-        code: 'MERCHANT_ACCESS_REQUIRED',
-        message: 'No active merchant membership associated with this account.',
-      },
-    });
-  }
+    const pool = getPool();
+    if (pool) {
+      let merchantId: string;
+      try {
+        merchantId = (await resolveMerchantMember(pool, userId, ownerOnly)).merchantId;
+      } catch (err) {
+        return handleWorkspaceError(res, err);
+      }
+      const merchant = db.findMerchantById(merchantId);
+      if (!merchant) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'MERCHANT_UNAVAILABLE', message: 'Merchant workspace is unavailable right now.' },
+        });
+      }
+      (req as any).merchant = merchant;
+      (req as any).membership = db
+        .listMerchantMemberships(merchantId)
+        .find((m) => m.user_id === userId && m.status === 'active');
+      return next();
+    }
 
-  (req as any).merchant = membershipInfo.merchant;
-  (req as any).membership = membershipInfo.membership;
-  next();
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'MERCHANT_UNAVAILABLE', message: 'Merchant workspace is unavailable right now.' },
+      });
+    }
+
+    const membershipInfo = db.getMerchantMembershipForUser(userId);
+    if (!membershipInfo) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'MERCHANT_ACCESS_REQUIRED',
+          message: 'No active merchant membership associated with this account.',
+        },
+      });
+    }
+    if (ownerOnly && membershipInfo.membership.role !== 'owner') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'MERCHANT_OWNER_REQUIRED', message: 'Only the shop owner can perform this action.' },
+      });
+    }
+
+    (req as any).merchant = membershipInfo.merchant;
+    (req as any).membership = membershipInfo.membership;
+    next();
+  };
 }
+const requireMerchantMember = merchantGuard(false);
+const requireMerchantOwner = merchantGuard(true);
 
 // GET /api/v1/merchant/me (Caller check merchant status & identity)
 merchantsRouter.get('/merchant/me', authenticateToken, async (req: AuthRequest, res: Response) => {
@@ -171,7 +212,7 @@ merchantsRouter.get('/merchant/me', authenticateToken, async (req: AuthRequest, 
 merchantsRouter.get(
   '/merchant/dashboard',
   authenticateToken,
-  requireMerchantOwner,
+  requireMerchantMember,
   async (req: AuthRequest, res: Response) => {
     const merchant = (req as any).merchant;
     const products = db.listMerchantProducts(merchant.id, false);
@@ -250,7 +291,7 @@ const updateProfileSchema = z.object({
 merchantsRouter.get(
   '/merchant/profile',
   authenticateToken,
-  requireMerchantOwner,
+  requireMerchantMember,
   async (req: AuthRequest, res: Response) => {
     const merchant = (req as any).merchant;
     const loc = await hydrateMerchantLocation(merchant.id, merchant.spot_id ?? null);
@@ -353,7 +394,7 @@ const updateProductSchema = z.object({
 merchantsRouter.get(
   '/merchant/products',
   authenticateToken,
-  requireMerchantOwner,
+  requireMerchantMember,
   async (req: AuthRequest, res: Response) => {
     const merchant = (req as any).merchant;
     const includeArchived = req.query.include_archived === 'true';
