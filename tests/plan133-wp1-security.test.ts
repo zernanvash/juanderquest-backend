@@ -177,8 +177,12 @@ realPgDescribe('Plan 133 WP-1 (real PostgreSQL)', () => {
     expect((await request(app).get('/api/v1/merchant/products').set('Authorization', staff)).status).toBe(200);
 
     expect(
-      (await request(app).patch('/api/v1/merchant/profile').set('Authorization', owner).send({ description: 'owner edit' }))
-        .status,
+      (
+        await request(app)
+          .patch('/api/v1/merchant/profile')
+          .set('Authorization', owner)
+          .send({ description: 'owner edit' })
+      ).status,
     ).toBe(200);
     expect(
       (await request(app).post('/api/v1/merchant/products').set('Authorization', owner).send({ name: 'Owner item' }))

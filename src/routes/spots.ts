@@ -46,6 +46,7 @@ import { hiddenGemHighlights } from '../spots/highlights.js';
 import { recognizeSpotLocation } from '../spots/recognize.js';
 import { sanitizeQuestForViewer } from '../quests/sanitize.js';
 import { recordActivity } from '../social/activity.js';
+import { blockedIdsFor } from '../social/blocks.js';
 import { notify } from '../social/notify.js';
 import { normalizeTasks } from '../quests/taskNormalize.js';
 import { questTaskInputSchema, validateTasksWithinDistance } from '../quests/taskValidation.js';
@@ -1733,21 +1734,27 @@ router.get('/spots/:id/quests', optionalAuthenticateToken, checkQAAuthorization,
 });
 
 // GET /spots/:id/comments (or /spots/:id/field-logs)
-router.get(['/spots/:id/comments', '/spots/:id/field-logs'], optionalAuthenticateToken, (req: AuthRequest, res) => {
-  const spot = spotStore.spots.find((s) => s.id === req.params.id || s.slug === req.params.id);
-  if (!spot) {
-    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Destination not found.' } });
-  }
-  const logs = fieldLogStore.list(spot.id);
-  return res.json({
-    success: true,
-    data: logs,
-    meta: {
-      spot_id: spot.id,
-      count: logs.length,
-    },
-  });
-});
+router.get(
+  ['/spots/:id/comments', '/spots/:id/field-logs'],
+  optionalAuthenticateToken,
+  async (req: AuthRequest, res) => {
+    const spot = spotStore.spots.find((s) => s.id === req.params.id || s.slug === req.params.id);
+    if (!spot) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Destination not found.' } });
+    }
+    // Plan 133 §2.3: hide notes from travelers the viewer has blocked.
+    const blocked = await blockedIdsFor(getPool(), req.user?.id);
+    const logs = fieldLogStore.list(spot.id).filter((log) => !blocked.has(log.user_id));
+    return res.json({
+      success: true,
+      data: logs,
+      meta: {
+        spot_id: spot.id,
+        count: logs.length,
+      },
+    });
+  },
+);
 
 // POST /spots/:id/comments
 const createFieldLogSchema = z.object({
@@ -1919,6 +1926,8 @@ const createReportSchema = z.object({
     ]),
     details: z.string().max(500).optional(),
     reporter_name: z.string().max(80).optional(),
+    // Plan 133 §2.3: report one gallery photo instead of the whole destination.
+    photo_id: z.string().trim().min(1).max(200).optional(),
   }),
 });
 
@@ -1935,7 +1944,8 @@ router.post(
     const userId = req.user?.id;
     const reporterActor = userId ? db.findUserById(userId) : undefined;
     const reporterName = reporterActor?.display_name || req.body.reporter_name || 'Anonymous Scout';
-    const weight = await computeReportWeight(spot, userId);
+    // Plan 133 §2.3: a photo report goes to moderators but never counts toward auto-hiding the destination.
+    const weight = req.body.photo_id ? 0 : await computeReportWeight(spot, userId);
 
     const report = await fieldLogStore.createReport(
       spot.id,
@@ -1944,6 +1954,7 @@ router.post(
       reporterName,
       req.body.details,
       weight,
+      req.body.photo_id,
     );
     const hideResult = await maybeHideSpotAfterReport(spot);
 
@@ -1952,6 +1963,7 @@ router.post(
       data: {
         report_id: report.id,
         spot_id: spot.id,
+        ...(report.photo_id ? { photo_id: report.photo_id } : {}),
         status: report.status,
         weight,
         spot_hidden: hideResult.hidden,

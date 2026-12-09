@@ -41,30 +41,35 @@ trailRouter.get('/trail/service-area', (_req: Request, res: Response) => {
 // POST /api/v1/trail/plan
 // Plan 133 §1.4: corridor planning fans out to Valhalla; per-IP throttle.
 const trailPlanLimit = rateLimit({ policyId: 'trail:plan', windowMs: 60_000, max: 30 });
-trailRouter.post('/trail/plan', trailPlanLimit, validateRequest(TrailPlanSchema), async (req: Request, res: Response) => {
-  try {
-    const plan = await planTrailCorridor({
-      start: req.body.start,
-      end: req.body.end,
-      costing: req.body.costing as TravelCosting | undefined,
-      max_stops: req.body.max_stops,
-      max_detour_km: req.body.max_detour_km,
-      preferred_categories: req.body.preferred_categories,
-      avoid_congested: req.body.avoid_congested,
-      via: req.body.via,
-    });
+trailRouter.post(
+  '/trail/plan',
+  trailPlanLimit,
+  validateRequest(TrailPlanSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const plan = await planTrailCorridor({
+        start: req.body.start,
+        end: req.body.end,
+        costing: req.body.costing as TravelCosting | undefined,
+        max_stops: req.body.max_stops,
+        max_detour_km: req.body.max_detour_km,
+        preferred_categories: req.body.preferred_categories,
+        avoid_congested: req.body.avoid_congested,
+        via: req.body.via,
+      });
 
-    return res.status(200).json({
-      success: true,
-      data: plan,
-    });
-  } catch (error: any) {
-    return res.status(500).json({
-      success: false,
-      error: {
-        code: 'TRAIL_PLAN_ERROR',
-        message: error.message || 'Failed to generate trail corridor plan',
-      },
-    });
-  }
-});
+      return res.status(200).json({
+        success: true,
+        data: plan,
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: {
+          code: 'TRAIL_PLAN_ERROR',
+          message: error.message || 'Failed to generate trail corridor plan',
+        },
+      });
+    }
+  },
+);

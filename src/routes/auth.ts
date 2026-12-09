@@ -33,6 +33,7 @@ import { PANGASINAN_MUNICIPALITIES } from './affiliates.js';
 import { getExplorerLevel } from '../progression/levels.js';
 import { issueWsTicket } from '../realtime/tickets.js';
 import { log } from '../utils/logger.js';
+import { DELETED_DISPLAY_NAME, deleteAccount, deletedEmailFor } from '../auth/accountDeletion.js';
 
 const router = Router();
 
@@ -1743,6 +1744,68 @@ router.post('/auth/logout', (_req, res) => {
   clearSessionCookie(res);
   return res.json({ success: true });
 });
+
+// DELETE /me — Plan 133 §2.2: self-service account deletion (Play Store). Anonymizes the account,
+// removes every sign-in method, session and device, and ends all sessions at once.
+router.delete(
+  '/me',
+  authenticateToken,
+  rateLimit({ policyId: 'auth:delete-account', windowMs: 60 * 60_000, max: 3, keyStrategy: 'actor' }),
+  validateRequest(z.object({ body: z.object({ confirm: z.literal('DELETE') }) })),
+  async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const userId = req.user!.id;
+    if (req.user!.role !== 'user') {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'STAFF_ACCOUNT',
+          message: 'Admin accounts are removed by another admin, not from the app.',
+        },
+      });
+    }
+    try {
+      const pool = db.usersRepo.getPool();
+      if (pool) {
+        if (!(await deleteAccount(pool, userId))) {
+          return res
+            .status(404)
+            .json({ success: false, error: { code: 'USER_NOT_FOUND', message: 'Account no longer exists.' } });
+        }
+        const fresh = await db.usersRepo.findById(userId);
+        const memIdx = db.users.findIndex((u) => u.id === userId);
+        if (fresh && memIdx >= 0) db.users[memIdx] = fresh;
+      } else {
+        const user = db.findUserById(userId);
+        if (!user) {
+          return res
+            .status(404)
+            .json({ success: false, error: { code: 'USER_NOT_FOUND', message: 'Account no longer exists.' } });
+        }
+        Object.assign(user, {
+          display_name: DELETED_DISPLAY_NAME,
+          email: deletedEmailFor(userId),
+          avatar_url: '',
+          handle: undefined,
+          bio: undefined,
+          wallet_address: null,
+          is_public: false,
+          suspended_at: new Date().toISOString(),
+          session_epoch: (user.session_epoch ?? 0) + 1,
+        });
+      }
+      invalidateSessionScopeCache(userId);
+      clearSessionCookie(res);
+      return res.status(200).json({ success: true, data: { deleted: true } });
+    } catch (err) {
+      log.error('[auth] account deletion error:', { error: err });
+      return res.status(503).json({
+        success: false,
+        error: { code: 'STORAGE_UNAVAILABLE', message: 'Account deletion is unavailable. Please try again.' },
+      });
+    }
+  },
+);
 
 router.post(
   ['/auth/sessions/revoke-all', '/sessions/revoke-all'],

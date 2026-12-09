@@ -15,6 +15,7 @@ import { validateRequest } from '../middleware/validate.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { notify } from '../social/notify.js';
 import { getFollowSuggestions, dismissFollowSuggestion } from '../social/suggestions.js';
+import { blockUser, listBlocks, unblockUser } from '../social/blocks.js';
 import { manilaHour } from '../social/time.js';
 import { safeCosmeticsFor } from '../shop/render.js';
 import { forwardAsyncRouteErrors } from '../middleware/asyncRoutes.js';
@@ -1150,5 +1151,54 @@ usersRouter.get(
     }
   },
 );
+
+// Plan 133 §2.3: block / unblock a traveler (hides their Plaza posts and comments from the blocker,
+// removes follows both ways) and list who I have blocked.
+const blockLimiter = rateLimit({ policyId: 'users:block', windowMs: 60 * 1000, max: 30, keyStrategy: 'actor' });
+const blocksUnavailable = (res: Response) =>
+  res.status(503).json({
+    success: false,
+    error: { code: 'BLOCKS_UNAVAILABLE', message: 'Blocking is unavailable right now. Please try again.' },
+  });
+
+usersRouter.post('/users/:id/block', authenticateToken, blockLimiter, async (req: AuthRequest, res: Response) => {
+  const actorId = req.user!.id;
+  const targetId = String(req.params.id ?? '').trim();
+  if (!targetId || targetId === actorId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'CANNOT_BLOCK_SELF', message: 'You cannot block yourself.' },
+    });
+  }
+  const pool = getPool();
+  if (!pool) return blocksUnavailable(res);
+  const ok = await blockUser(pool, actorId, targetId);
+  if (!ok) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } });
+  }
+  db.follows = db.follows.filter(
+    (f) =>
+      !(
+        (f.follower_id === actorId && f.following_id === targetId) ||
+        (f.follower_id === targetId && f.following_id === actorId)
+      ),
+  );
+  return res.status(200).json({ success: true, data: { blocked: true, user_id: targetId } });
+});
+
+usersRouter.delete('/users/:id/block', authenticateToken, blockLimiter, async (req: AuthRequest, res: Response) => {
+  const pool = getPool();
+  if (!pool) return blocksUnavailable(res);
+  const targetId = String(req.params.id ?? '').trim();
+  await unblockUser(pool, req.user!.id, targetId);
+  return res.status(200).json({ success: true, data: { blocked: false, user_id: targetId } });
+});
+
+usersRouter.get('/me/blocks', authenticateToken, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const pool = getPool();
+  if (!pool) return blocksUnavailable(res);
+  return res.status(200).json({ success: true, data: { items: await listBlocks(pool, req.user!.id) } });
+});
 
 forwardAsyncRouteErrors(usersRouter);

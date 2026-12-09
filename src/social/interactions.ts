@@ -495,6 +495,7 @@ export async function listComments(client: Queryable, input: ListCommentsInput):
        AND c.is_test = $2
        AND c.deleted_at IS NULL
        AND (c.hidden_at IS NULL OR ($3::text IS NOT NULL AND c.author_id = $3))
+       AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $3 AND ub.blocked_id = c.author_id)
        ${cursorCond}
      ORDER BY c.created_at ASC, c.id ASC
      LIMIT ${limitParam}

@@ -587,6 +587,7 @@ export async function getFeed(client: Queryable | null | undefined, input: GetFe
           LEFT JOIN social_cheers c ON $2::text IS NOT NULL AND c.activity_id = a.id AND c.user_id = $2
          WHERE a.is_test = $1
            AND a.hidden_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $2 AND ub.blocked_id = a.actor_id)
            AND u.is_public = TRUE
            AND u.share_activity = TRUE
            AND (a.municipality = $3 OR u.home_municipality = $3)
@@ -647,6 +648,7 @@ export async function getFeed(client: Queryable | null | undefined, input: GetFe
           LEFT JOIN social_cheers c ON $2::text IS NOT NULL AND c.activity_id = a.id AND c.user_id = $2
          WHERE a.is_test = $1
            AND a.hidden_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $2 AND ub.blocked_id = a.actor_id)
            AND u.is_public = TRUE
            AND u.share_activity = TRUE
            AND (f.follower_id IS NOT NULL OR a.actor_id = $2)
@@ -686,6 +688,7 @@ export async function getFeed(client: Queryable | null | undefined, input: GetFe
       LEFT JOIN social_cheers c ON $2::text IS NOT NULL AND c.activity_id = a.id AND c.user_id = $2
      WHERE a.is_test = $1
        AND a.hidden_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $2 AND ub.blocked_id = a.actor_id)
        AND u.is_public = TRUE
        AND u.share_activity = TRUE
      ORDER BY a.created_at DESC, a.id DESC
@@ -716,6 +719,7 @@ export async function getFeed(client: Queryable | null | undefined, input: GetFe
         LEFT JOIN social_cheers c ON $2::text IS NOT NULL AND c.activity_id = a.id AND c.user_id = $2
        WHERE a.is_test = $1
          AND a.hidden_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $2 AND ub.blocked_id = a.actor_id)
          AND u.is_public = TRUE
          AND u.share_activity = TRUE
          AND (a.created_at < $3 OR (a.created_at = $3 AND a.id < $4))

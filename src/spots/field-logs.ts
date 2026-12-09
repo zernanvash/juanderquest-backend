@@ -50,6 +50,8 @@ export interface SpotReport {
   reporter_name?: string;
   reason: SpotReportReason;
   details?: string;
+  /** Plan 133 §2.3: set when the report is about one gallery photo, not the whole destination. */
+  photo_id?: string;
   weight?: number;
   status: 'pending' | 'reviewed' | 'dismissed';
   created_at: string;
@@ -68,6 +70,7 @@ const reportFromRow = (row: Record<string, unknown>): SpotReport => ({
   reporter_name: String(row.reporter_name),
   reason: row.reason as SpotReportReason,
   details: row.details ? String(row.details) : undefined,
+  photo_id: row.photo_id ? String(row.photo_id) : undefined,
   weight: row.weight !== undefined && row.weight !== null ? Number(row.weight) : 1,
   status: row.status as SpotReport['status'],
   created_at: iso(row.created_at)!,
@@ -321,6 +324,7 @@ export class FieldLogStore {
     reporterName?: string,
     details?: string,
     weight = 1,
+    photoId?: string,
   ): Promise<SpotReport> {
     const report: SpotReport = {
       id: `rep-${randomUUID().slice(0, 8)}`,
@@ -329,6 +333,7 @@ export class FieldLogStore {
       reporter_name: reporterName || 'Anonymous Scout',
       reason,
       details: details ? details.trim() : undefined,
+      photo_id: photoId,
       weight,
       status: 'pending',
       created_at: new Date().toISOString(),
@@ -337,8 +342,8 @@ export class FieldLogStore {
     const pool = getPool();
     if (pool) {
       await pool.query(
-        `INSERT INTO spot_reports(id, spot_id, user_id, reporter_name, reason, details, weight, status, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        `INSERT INTO spot_reports(id, spot_id, user_id, reporter_name, reason, details, weight, status, created_at, photo_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
         [
           report.id,
           report.spot_id,
@@ -349,6 +354,7 @@ export class FieldLogStore {
           report.weight ?? 1,
           report.status,
           report.created_at,
+          report.photo_id ?? null,
         ],
       );
       return report;
