@@ -640,7 +640,11 @@ router.patch(
       steps,
     } = req.body;
 
-    if (reward_points !== undefined && ![50, 75, 100].includes(reward_points) && reward_points !== quest.reward_points) {
+    if (
+      reward_points !== undefined &&
+      ![50, 75, 100].includes(reward_points) &&
+      reward_points !== quest.reward_points
+    ) {
       return res.status(400).json({
         success: false,
         error: {
