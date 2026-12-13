@@ -286,11 +286,11 @@ realPgDescribe('Plan 59 phase 3 area administrator scope (real PostgreSQL)', () 
     const add = async (id: string, municipality: string, province: string) => {
       await fixture.pool.query(
         `INSERT INTO merchant_affiliate_applications(id,user_id,business_name,category,municipality,contact_name,contact_email,contact_phone,business_province)
-               VALUES ($1,'p3-applicant-a',$1,'food',$2,'Contact','contact@test.local','09170000000',$3)`,
+               VALUES ($1::text,'p3-applicant-a',$1::text,'food',$2,'Contact','contact@test.local','09170000000',$3)`,
         [`app-${id}`, municipality, province],
       );
       await fixture.pool.query(
-        'INSERT INTO merchants(id,name,location,description,town_area_id,source_application_id) VALUES ($1,$1,$2,$3,NULL,$4)',
+        'INSERT INTO merchants(id,name,location,description,town_area_id,source_application_id) VALUES ($1::text,$1::text,$2,$3,NULL,$4)',
         [id, municipality, 'Backfill test', `app-${id}`],
       );
     };
