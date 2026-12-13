@@ -71,7 +71,8 @@ realPgDescribe('Plan 59 phase 3 area administrator scope (real PostgreSQL)', () 
         [id, level, name, parent, [119, 15, 121, 17]],
       );
     await addArea('p3-pangasinan', 'province', 'Pangasinan', null);
-    await addArea('p3-dagupan', 'town', 'Dagupan City', 'p3-pangasinan');
+    // Named as in production ("Dagupan"); the application below types "Dagupan City".
+    await addArea('p3-dagupan', 'town', 'Dagupan', 'p3-pangasinan');
     await addArea('p3-la-union', 'province', 'La Union', null);
     await addArea('p3-san-fernando', 'town', 'San Fernando', 'p3-la-union');
     await q(

@@ -188,7 +188,7 @@ export async function merchantTownAreas(merchantIds?: string[]): Promise<Map<str
 
 /**
  * The town an application or merchant belongs to, by the migration 066 rule: the municipality and the
- * province together must name exactly one town. Anything else is unassigned (platform admins only).
+ * province together must name exactly one town (a "City" suffix or "City of" prefix is ignored). Anything else is unassigned (platform admins only).
  */
 export async function resolveTownAreaId(
   municipality: string | null | undefined,
@@ -201,7 +201,9 @@ export async function resolveTownAreaId(
        FROM admin_areas town
        JOIN admin_areas province ON province.id = town.parent_id AND province.level = 'province'
       WHERE town.level = 'town'
-        AND lower(regexp_replace(trim(town.name), '\s+', ' ', 'g')) = lower(regexp_replace(trim($1), '\s+', ' ', 'g'))
+        -- "Dagupan City" / "City of Dagupan" (free-text partner forms) name the town "Dagupan".
+        AND lower(regexp_replace(regexp_replace(trim(town.name), '\s+', ' ', 'g'), '^city of |\s+city$', '', 'i'))
+          = lower(regexp_replace(regexp_replace(trim($1), '\s+', ' ', 'g'), '^city of |\s+city$', '', 'i'))
         AND lower(regexp_replace(trim(province.name), '\s+', ' ', 'g')) = lower(regexp_replace(trim($2), '\s+', ' ', 'g'))
       LIMIT 2`,
     [municipality, province],

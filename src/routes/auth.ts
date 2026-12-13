@@ -341,6 +341,47 @@ router.post(
   },
 );
 
+// Sends a new sign-up code. Same answer whether or not the email has an unverified account (no enumeration).
+router.post(
+  '/auth/email/resend',
+  rateLimit({ policyId: 'auth:email-resend', windowMs: 60_000, max: 3 }),
+  validateRequest(z.object({ body: z.object({ email: z.string().email() }) })),
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const normalizedEmail = db.identityService.normalizeEmail(req.body.email);
+    const message = 'If this email has an unverified account, a new code has been sent.';
+    try {
+      const allowance = await db.mailerService.checkSendAllowance(normalizedEmail);
+      if (!allowance.allowed && allowance.reason === 'DAILY_CAP')
+        return mailUnavailable(res, allowance.retryAfterSeconds);
+      const accountEmail = allowance.allowed ? await db.identityService.findAccountEmail(normalizedEmail) : null;
+      if (!accountEmail || accountEmail.is_verified) return res.status(200).json({ success: true, data: { message } });
+
+      const challenge = await db.challengeService.createChallenge({
+        purpose: 'signup_verify',
+        targetIdentifier: normalizedEmail,
+        boundUserId: accountEmail.user_id,
+        ttlSeconds: 600,
+      });
+      await db.mailerService.queueAuthEmail({
+        id: randomUUID(),
+        recipientEmail: normalizedEmail,
+        templateType: 'signup_otp',
+        code: challenge.code,
+      });
+      return res.status(200).json({
+        success: true,
+        data: { message, dev_code: process.env.NODE_ENV !== 'production' ? challenge.code : undefined },
+      });
+    } catch (err) {
+      log.error('[auth] resend verification error:', { error: err });
+      return res
+        .status(503)
+        .json({ success: false, error: { code: 'STORAGE_UNAVAILABLE', message: 'Verification unavailable.' } });
+    }
+  },
+);
+
 router.post(
   '/auth/login',
   rateLimit({ policyId: 'auth:login', windowMs: 60_000, max: 15 }),

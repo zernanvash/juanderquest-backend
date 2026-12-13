@@ -74,6 +74,18 @@ describe('Unified Sign-In, Email Recovery, and Guest Retirement', () => {
     expect(res.body.error.code).toBe('INVALID_CODE');
   });
 
+  it('3b. Resends a sign-up code that replaces the first one; unknown emails get the same answer', async () => {
+    const unknown = await request(app).post('/api/v1/auth/email/resend').send({ email: 'nobody.here@example.com' });
+    expect(unknown.status).toBe(200);
+    expect(unknown.body.data.dev_code).toBeUndefined();
+
+    const res = await request(app).post('/api/v1/auth/email/resend').send({ email: testEmail });
+    expect(res.status).toBe(200);
+    expect(res.body.data.message).toBe(unknown.body.data.message);
+    expect(res.body.data.dev_code).toMatch(/^\d{6}$/);
+    devSignupCode = res.body.data.dev_code;
+  });
+
   it('4. Successfully verifies email with valid OTP code and issues session', async () => {
     const res = await request(app).post('/api/v1/auth/email/verify').send({
       email: testEmail,
