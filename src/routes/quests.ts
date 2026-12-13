@@ -676,6 +676,19 @@ router.patch(
         description: description ?? quest.description,
       });
       if (missing.length) return res.status(400).json(publishChecklistError(missing));
+      // Same rule as PATCH /quests/:id/status: a quest that needs funding publishes from its funding round.
+      const pool = getPool();
+      if (pool && quest.status !== 'published') {
+        const required = await pool.query('SELECT funding_required FROM quests WHERE id=$1', [quest.id]);
+        if (required.rows[0]?.funding_required)
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'FUNDING_PLAN_REQUIRED',
+              message: 'Fund this Eco-Quest before publishing it. It goes live when the funding round starts.',
+            },
+          });
+      }
     }
 
     let normalizedTasks: QuestTask[] = quest.steps as QuestTask[];

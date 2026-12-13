@@ -207,6 +207,41 @@ realPg('Plan 118 — Destination author, poster-only quests, and relocation requ
     expect(questDetail.body.data.id).toBe(legacyQuestId);
   });
 
+  it('refuses a builder PATCH to published while the quest still needs funding (beta #18)', async () => {
+    env.QUEST_FUNDING_ENABLED = true;
+    try {
+      const created = await request(app)
+        .post(`/api/v1/spots/${authoredSpotId}/quests`)
+        .set('Authorization', `Bearer ${authorToken}`)
+        .send({
+          title: 'Funded Cliff Walk',
+          description: 'Walk along the cliff trail and check in at the scenic viewpoint.',
+          category: 'eco',
+          reward_points: 50,
+          steps: [{ step_order: 1, title: 'Arrive', description: 'Check in.', checkpoint_type: 'location', required: true }],
+        });
+      expect(created.status).toBe(201);
+      const questId = created.body.data.id ?? created.body.data.quest?.id;
+      expect(created.body.data.status ?? created.body.data.quest?.status).toBe('draft');
+
+      const publish = await request(app)
+        .patch(`/api/v1/quests/${questId}`)
+        .set('Authorization', `Bearer ${authorToken}`)
+        .send({ status: 'published' });
+      expect(publish.status).toBe(409);
+      expect(publish.body.error?.code).toBe('FUNDING_PLAN_REQUIRED');
+      expect(db.findQuestById(questId, true)?.status).toBe('draft');
+
+      const saveDraft = await request(app)
+        .patch(`/api/v1/quests/${questId}`)
+        .set('Authorization', `Bearer ${authorToken}`)
+        .send({ title: 'Funded Cliff Walk (edited)' });
+      expect(saveDraft.status).toBe(200);
+    } finally {
+      env.QUEST_FUNDING_ENABLED = false;
+    }
+  });
+
   it('handles <=200m instant move, >200m pending relocation, supersede, approve, reject, bounds, auth, and area scope', async () => {
     // Non-author gets 403.
     const nonAuthor = await request(app)
