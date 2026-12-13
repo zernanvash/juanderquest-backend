@@ -218,7 +218,9 @@ realPg('Plan 118 — Destination author, poster-only quests, and relocation requ
           description: 'Walk along the cliff trail and check in at the scenic viewpoint.',
           category: 'eco',
           reward_points: 50,
-          steps: [{ step_order: 1, title: 'Arrive', description: 'Check in.', checkpoint_type: 'location', required: true }],
+          steps: [
+            { step_order: 1, title: 'Arrive', description: 'Check in.', checkpoint_type: 'location', required: true },
+          ],
         });
       expect(created.status).toBe(201);
       const questId = created.body.data.id ?? created.body.data.quest?.id;
