@@ -285,8 +285,8 @@ realPgDescribe('Plan 59 phase 3 area administrator scope (real PostgreSQL)', () 
   it('migration 120 backfills merchants approved with a "City" town before the fix', async () => {
     const add = async (id: string, municipality: string, province: string) => {
       await fixture.pool.query(
-        `INSERT INTO merchant_affiliate_applications(id,user_id,business_name,category,municipality,contact_name,contact_email,contact_phone,business_province)
-               VALUES ($1::text,'p3-applicant-a',$1::text,'food',$2,'Contact','contact@test.local','09170000000',$3)`,
+        `INSERT INTO merchant_affiliate_applications(id,user_id,business_name,category,municipality,contact_name,contact_email,contact_phone,business_province,status)
+               VALUES ($1::text,'p3-applicant-a',$1::text,'food',$2,'Contact','contact@test.local','09170000000',$3,'approved')`,
         [`app-${id}`, municipality, province],
       );
       await fixture.pool.query(
