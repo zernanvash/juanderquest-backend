@@ -255,6 +255,31 @@ realPg('Plan 43 Quest Builder & Multi-Task Verification Suite (Real PostgreSQL)'
       expect(staleRes.status).toBe(409);
       expect(staleRes.body.error.code).toBe('VERSION_CONFLICT');
     });
+
+    it('PATCH /quests/:id keeps an unchanged legacy reward but rejects new non-standard values', async () => {
+      const quest = db.findQuestById(createdQuestId, true)!;
+      quest.reward_points = 20; // like the seeded quests
+      const version = quest.version ?? 1;
+
+      const keepRes = await request(app)
+        .patch(`/api/v1/quests/${createdQuestId}`)
+        .set('Authorization', `Bearer ${authorToken}`)
+        .send({ expected_version: version, reward_points: 20 });
+      expect(keepRes.status).toBe(200);
+
+      const badRes = await request(app)
+        .patch(`/api/v1/quests/${createdQuestId}`)
+        .set('Authorization', `Bearer ${authorToken}`)
+        .send({ reward_points: 30 });
+      expect(badRes.status).toBe(400);
+      expect(badRes.body.error.details[0].field).toBe('reward_points');
+
+      const okRes = await request(app)
+        .patch(`/api/v1/quests/${createdQuestId}`)
+        .set('Authorization', `Bearer ${authorToken}`)
+        .send({ reward_points: 75 });
+      expect(okRes.status).toBe(200);
+    });
   });
 
   describe('Phase 1 & 2 Playing, Verification, and Attempt Progression', () => {

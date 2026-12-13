@@ -593,7 +593,8 @@ const patchQuestSchema = z.object({
     description: z.string().trim().max(1000).optional(),
     category: z.enum(['eco', 'cultural', 'food_trade']).optional(),
     radius_meters: z.number().int().min(50).max(500).optional(),
-    reward_points: z.union([z.literal(50), z.literal(75), z.literal(100)]).optional(),
+    // 50/75/100 for a new value; an unchanged legacy value (e.g. seeded 20) is checked in the handler.
+    reward_points: z.number().int().positive().optional(),
     step_order_mode: z.enum(['sequential', 'any']).optional(),
     status: z.enum(['draft', 'published', 'paused', 'archived']).optional(),
     tasks: z.array(questTaskInputSchema).max(10).optional(),
@@ -638,6 +639,17 @@ router.patch(
       tasks,
       steps,
     } = req.body;
+
+    if (reward_points !== undefined && ![50, 75, 100].includes(reward_points) && reward_points !== quest.reward_points) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Request schema validation failed.',
+          details: [{ field: 'reward_points', issue: 'Reward must be 50, 75 or 100.' }],
+        },
+      });
+    }
 
     // Optimistic locking check (Plan 43 §4.1)
     const currentVersion = quest.version ?? 1;
