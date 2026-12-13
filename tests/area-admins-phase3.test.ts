@@ -301,9 +301,7 @@ realPgDescribe('Plan 59 phase 3 area administrator scope (real PostgreSQL)', () 
 
     const sql = readFileSync(join(process.cwd(), 'migrations', '120_backfill_merchant_city_towns.sql'), 'utf8');
     await fixture.pool.query(sql);
-    const rows = await fixture.pool.query(
-      "SELECT id, town_area_id FROM merchants WHERE id LIKE 'm120-%' ORDER BY id",
-    );
+    const rows = await fixture.pool.query("SELECT id, town_area_id FROM merchants WHERE id LIKE 'm120-%' ORDER BY id");
     expect(Object.fromEntries(rows.rows.map((r) => [r.id, r.town_area_id]))).toEqual({
       'm120-city': 'p3-dagupan',
       'm120-city-of': 'p3-dagupan',
