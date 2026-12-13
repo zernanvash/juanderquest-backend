@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { app } from '../src/app.js';
@@ -278,5 +280,35 @@ realPgDescribe('Plan 59 phase 3 area administrator scope (real PostgreSQL)', () 
     );
     expect((await asDeveloper(`/admin/quizzes/${quizIds[outside.spot]}`)).status).toBe(200);
     expect((await asDeveloper(`/admin/affiliate/applications/${outside.application}`)).status).toBe(200);
+  });
+
+  it('migration 120 backfills merchants approved with a "City" town before the fix', async () => {
+    const add = async (id: string, municipality: string, province: string) => {
+      await fixture.pool.query(
+        `INSERT INTO merchant_affiliate_applications(id,user_id,business_name,category,municipality,contact_name,contact_email,contact_phone,business_province)
+               VALUES ($1,'p3-applicant-a',$1,'food',$2,'Contact','contact@test.local','09170000000',$3)`,
+        [`app-${id}`, municipality, province],
+      );
+      await fixture.pool.query(
+        'INSERT INTO merchants(id,name,location,description,town_area_id,source_application_id) VALUES ($1,$1,$2,$3,NULL,$4)',
+        [id, municipality, 'Backfill test', `app-${id}`],
+      );
+    };
+    await add('m120-city', 'Dagupan City', 'Pangasinan');
+    await add('m120-city-of', 'City of  Dagupan', 'pangasinan');
+    await add('m120-unknown', 'Atlantis City', 'Pangasinan');
+    await add('m120-wrong-province', 'Dagupan City', 'La Union');
+
+    const sql = readFileSync(join(process.cwd(), 'migrations', '120_backfill_merchant_city_towns.sql'), 'utf8');
+    await fixture.pool.query(sql);
+    const rows = await fixture.pool.query(
+      "SELECT id, town_area_id FROM merchants WHERE id LIKE 'm120-%' ORDER BY id",
+    );
+    expect(Object.fromEntries(rows.rows.map((r) => [r.id, r.town_area_id]))).toEqual({
+      'm120-city': 'p3-dagupan',
+      'm120-city-of': 'p3-dagupan',
+      'm120-unknown': null,
+      'm120-wrong-province': null,
+    });
   });
 });
