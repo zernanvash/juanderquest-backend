@@ -202,8 +202,8 @@ export async function resolveTownAreaId(
        JOIN admin_areas province ON province.id = town.parent_id AND province.level = 'province'
       WHERE town.level = 'town'
         -- "Dagupan City" / "City of Dagupan" (free-text partner forms) name the town "Dagupan".
-        AND lower(regexp_replace(regexp_replace(trim(town.name), '\s+', ' ', 'g'), '^city of |\s+city$', '', 'i'))
-          = lower(regexp_replace(regexp_replace(trim($1), '\s+', ' ', 'g'), '^city of |\s+city$', '', 'i'))
+        AND lower(regexp_replace(regexp_replace(trim(town.name), '\\s+', ' ', 'g'), '^city of |\\s+city$', '', 'i'))
+          = lower(regexp_replace(regexp_replace(trim($1), '\\s+', ' ', 'g'), '^city of |\\s+city$', '', 'i'))
         AND lower(regexp_replace(trim(province.name), '\s+', ' ', 'g')) = lower(regexp_replace(trim($2), '\s+', ' ', 'g'))
       LIMIT 2`,
     [municipality, province],
