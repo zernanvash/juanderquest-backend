@@ -28,6 +28,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
   const spotId = `spot-m135-${randomUUID().slice(0, 8)}`;
   const originalFunding = env.QUEST_FUNDING_ENABLED;
   const originalJuanChoice = env.JUANCHOICE_ENABLED;
+  const originalJuanChoiceWrites = env.JUANCHOICE_WRITES_ENABLED;
 
   const sign = (id: string, role: 'user' | 'admin' = 'user') =>
     jwt.sign({ id, seed_id: id, role, typ: 'session' }, env.JWT_SECRET);
@@ -39,6 +40,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
     await assetStore.hydrateFromPg(fixture.pool);
     env.QUEST_FUNDING_ENABLED = false;
     (env as any).JUANCHOICE_ENABLED = true;
+    (env as any).JUANCHOICE_WRITES_ENABLED = true;
 
     for (const [id, name, role] of [
       [adminId, 'Admin M135', 'admin'],
@@ -88,6 +90,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
   afterAll(async () => {
     env.QUEST_FUNDING_ENABLED = originalFunding;
     (env as any).JUANCHOICE_ENABLED = originalJuanChoice;
+    (env as any).JUANCHOICE_WRITES_ENABLED = originalJuanChoiceWrites;
     spotStore.spots = spotStore.spots.filter((s) => s.id !== spotId);
     fieldLogStore.logs = fieldLogStore.logs.filter((l) => l.spot_id !== spotId);
     db.users = db.users.filter((u) => ![adminId, authorId, travelerId].includes(u.id));
@@ -171,8 +174,8 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
       .get(`/api/v1/juanchoice/campaigns/${campaignId}/me`)
       .set('Authorization', `Bearer ${sign(travelerId)}`);
     expect(beforeElig.status).toBe(200);
-    expect(beforeElig.body.data.eligible).toBe(false);
-    expect(beforeElig.body.data.reason).toBe('ACCOUNT_TOO_NEW');
+    expect(beforeElig.body.data.eligibility.eligible).toBe(false);
+    expect(beforeElig.body.data.eligibility.reason).toBe('ACCOUNT_TOO_NEW');
 
     // 2. Author creates a quest on the spot with a photo step
     const createQuestRes = await request(app)
@@ -243,7 +246,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
       .get(`/api/v1/juanchoice/campaigns/${campaignId}/me`)
       .set('Authorization', `Bearer ${sign(travelerId)}`);
     expect(afterElig.status).toBe(200);
-    expect(afterElig.body.data.eligible).toBe(true);
+    expect(afterElig.body.data.eligibility.eligible).toBe(true);
 
     const voteRes = await request(app)
       .put(`/api/v1/juanchoice/campaigns/${campaignId}/ballot`)
