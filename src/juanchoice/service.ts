@@ -514,7 +514,7 @@ async function castBoostedBallot(input: {
             WHERE qa.user_id = $1 AND qa.status = 'completed' AND q.is_test = $2
               AND (
                 EXISTS (SELECT 1 FROM spots s WHERE s.quest_id = q.id AND s.is_test = $2)
-                OR EXISTS (SELECT 1 FROM quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
+                OR EXISTS (SELECT 1 FROM reviewed_quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
                 OR EXISTS (SELECT 1 FROM spots s WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(q.location_name)) AND s.is_test = $2)
               )
           )
@@ -740,7 +740,7 @@ export async function castBallot(input: {
             WHERE qa.user_id = $1 AND qa.status = 'completed' AND q.is_test = $2
               AND (
                 EXISTS (SELECT 1 FROM spots s WHERE s.quest_id = q.id AND s.is_test = $2)
-                OR EXISTS (SELECT 1 FROM quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
+                OR EXISTS (SELECT 1 FROM reviewed_quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
                 OR EXISTS (SELECT 1 FROM spots s WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(q.location_name)) AND s.is_test = $2)
               )
           )
@@ -890,7 +890,7 @@ export async function getMyJuanChoiceCampaignState(campaignId: string, userId: s
               WHERE qa.user_id = $1 AND qa.status = 'completed' AND q.is_test = $2
                 AND (
                   EXISTS (SELECT 1 FROM spots s WHERE s.quest_id = q.id AND s.is_test = $2)
-                  OR EXISTS (SELECT 1 FROM quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
+                  OR EXISTS (SELECT 1 FROM reviewed_quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
                   OR EXISTS (SELECT 1 FROM spots s WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(q.location_name)) AND s.is_test = $2)
                 )
             )
