@@ -94,9 +94,9 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
   });
 
   it('#45: GET /quizzes/:id returns real question_count and pass_threshold for a 3-question quiz', async () => {
-    const quizId = `quiz-m135-${randomUUID().slice(0, 8)}`;
-    const versionId = `qver-m135-${randomUUID().slice(0, 8)}`;
-    const rewardScopeId = `scope-m135-${randomUUID().slice(0, 8)}`;
+    const quizId = randomUUID();
+    const versionId = randomUUID();
+    const rewardScopeId = randomUUID();
 
     await fixture.pool.query(
       `INSERT INTO cultural_quizzes(id, destination_id, reward_scope_id, status, current_version, is_test)
@@ -112,7 +112,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
       await fixture.pool.query(
         `INSERT INTO cultural_quiz_questions(id, version_id, ordinal, question_type, question_text, explanation)
          VALUES($1, $2, $3, 'multiple_choice', $4, 'Because history.')`,
-        [`qq-${quizId}-${ordinal}`, versionId, ordinal, `Question ${ordinal}?`],
+        [randomUUID(), versionId, ordinal, `Question ${ordinal}?`],
       );
     }
 
@@ -129,7 +129,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
     const createRes = await request(app)
       .post(`/api/v1/spots/${spotId}/comments`)
       .set('Authorization', `Bearer ${sign(authorId)}`)
-      .send({ content: 'Bring reef-safe sunscreen for the cove.', tag: 'tip' });
+      .send({ content: 'Bring reef-safe sunscreen for the cove.', tag: 'local_tip' });
     expect(createRes.status).toBe(201);
     const logId = createRes.body.data.id;
 
@@ -154,8 +154,8 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
     const campaignId = randomUUID();
     const candidateId = randomUUID();
     await fixture.pool.query(
-      `INSERT INTO juanchoice_campaigns(id, slug, title, description, status, opens_at, closes_at, is_test)
-       VALUES($1, $2, 'Beta Medium Choice', 'Vote for a spot', 'voting', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '2 days', false)`,
+      `INSERT INTO juanchoice_campaigns(id, slug, region, theme, status, opens_at, closes_at, is_test)
+       VALUES($1, $2, 'Pangasinan', 'Beta Medium Choice', 'voting', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '2 days', false)`,
       [campaignId, `beta-medium-${campaignId.slice(0, 8)}`],
     );
     await fixture.pool.query(

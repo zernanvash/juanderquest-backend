@@ -89,7 +89,11 @@ async function publishOptedInQuestPhoto(params: {
 
     return asset.id;
   } catch (err) {
-    log.error('[admin] Failed to publish opted-in quest photo to spot gallery:', { error: err, evidenceId, spotId: spot.id });
+    log.error('[admin] Failed to publish opted-in quest photo to spot gallery:', {
+      error: err,
+      evidenceId,
+      spotId: spot.id,
+    });
     return null;
   }
 }
