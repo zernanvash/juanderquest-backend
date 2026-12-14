@@ -200,10 +200,10 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
 
     // 3. Traveler starts the quest and submits a photo proof with gallery_opt_in = true
     const startRes = await request(app)
-      .post(`/api/v1/quests/${questId}/start`)
+      .post(`/api/v1/quests/${questId}/attempts`)
       .set('Authorization', `Bearer ${sign(travelerId)}`);
     expect([200, 201]).toContain(startRes.status);
-    const attemptId = startRes.body.data.attempt.id;
+    const attemptId = startRes.body.data.attempt?.id ?? startRes.body.data.id;
 
     const evidenceRes = await request(app)
       .post(`/api/v1/quests/${questId}/steps/1/evidence`)
