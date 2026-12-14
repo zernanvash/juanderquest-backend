@@ -351,12 +351,163 @@ router.get('/spots/search', async (req, res) => {
   return res.json({ success: true, data, meta: { count: data.length } });
 });
 
-router.get('/spots/highlights', optionalAuthenticateToken, (req: AuthRequest, res) => {
+router.get('/spots/highlights', optionalAuthenticateToken, async (req: AuthRequest, res) => {
   res.set('Cache-Control', 'private, no-store');
+
+  const rawLat = numeric(req.query.lat);
+  const rawLng = numeric(req.query.lng);
+  const hasValidGps =
+    rawLat !== undefined &&
+    rawLng !== undefined &&
+    Number.isFinite(rawLat) &&
+    Number.isFinite(rawLng) &&
+    rawLat >= -90 &&
+    rawLat <= 90 &&
+    rawLng >= -180 &&
+    rawLng <= 180;
+  const lat = hasValidGps ? rawLat : undefined;
+  const lng = hasValidGps ? rawLng : undefined;
+
+  const pool = getPool();
+  const userId = req.user?.id;
+  const manilaDay = manilaDayKey();
+  const cutoffDay = new Date(Date.parse(`${manilaDay}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+
+  const loadVisitedSpotIds = async (): Promise<Set<string>> => {
+    const visited = new Set<string>();
+    if (!userId || !pool) return visited;
+    try {
+      const { rows } = await pool.query<{ spot_id: string }>(
+        `SELECT spot_id FROM spot_interactions
+          WHERE user_id = $1 AND interaction_type = 'visit'
+         UNION
+         SELECT s.id AS spot_id FROM spots s
+           JOIN submissions sub ON sub.quest_id = s.quest_id
+          WHERE sub.user_id = $1 AND sub.status = 'approved'
+         UNION
+         SELECT b.spot_id FROM reviewed_quest_spot_bindings b
+           JOIN submissions sub ON sub.quest_id = b.quest_id
+          WHERE sub.user_id = $1 AND sub.status = 'approved' AND b.status = 'active'
+         UNION
+         SELECT s.id AS spot_id FROM spots s
+           JOIN quest_attempts qa ON qa.quest_id = s.quest_id
+          WHERE qa.user_id = $1 AND qa.status = 'completed'
+         UNION
+         SELECT b.spot_id FROM reviewed_quest_spot_bindings b
+           JOIN quest_attempts qa ON qa.quest_id = b.quest_id
+          WHERE qa.user_id = $1 AND qa.status = 'completed' AND b.status = 'active'`,
+        [userId],
+      );
+      for (const r of rows) {
+        if (r.spot_id) visited.add(String(r.spot_id));
+      }
+    } catch {
+      // Degrade cleanly if any optional table is unavailable; in-memory visits still apply.
+    }
+    return visited;
+  };
+
+  const loadRecentImpressions = async (): Promise<Map<string, number>> => {
+    const out = new Map<string, number>();
+    if (!userId) return out;
+    if (pool) {
+      try {
+        const { rows } = await pool.query<{ spot_id: string; days: number }>(
+          `SELECT spot_id, COUNT(DISTINCT manila_day)::int AS days
+             FROM spot_feed_impressions
+            WHERE user_id = $1
+              AND manila_day >= $2::date
+            GROUP BY spot_id`,
+          [userId, cutoffDay],
+        );
+        for (const r of rows) {
+          out.set(String(r.spot_id), Number(r.days) || 0);
+        }
+        return out;
+      } catch {
+        // Fall through to in-memory impressions
+      }
+    }
+    const bySpot = spotStore.feedImpressions.get(userId);
+    if (bySpot) {
+      for (const [spotId, days] of bySpot.entries()) {
+        let count = 0;
+        for (const d of days) {
+          if (d >= cutoffDay) count++;
+        }
+        if (count > 0) out.set(spotId, count);
+      }
+    }
+    return out;
+  };
+
+  const loadActiveQuestSpotIds = async (): Promise<Set<string>> => {
+    const active = new Set<string>();
+    const publishedMemoryQuests = new Set(
+      db.quests.filter((q) => q.status === 'published' && q.is_active !== false && !q.is_test).map((q) => q.id),
+    );
+    for (const s of spotStore.spots) {
+      if (s.quest_id && publishedMemoryQuests.has(s.quest_id)) {
+        active.add(s.id);
+      }
+    }
+    if (pool) {
+      try {
+        const { rows } = await pool.query<{ spot_id: string }>(
+          `SELECT b.spot_id
+             FROM reviewed_quest_spot_bindings b
+             JOIN quests q ON q.id = b.quest_id
+            WHERE b.status = 'active'
+              AND q.status = 'published'
+              AND q.is_active = TRUE
+              AND q.is_test = FALSE
+           UNION
+           SELECT s.id AS spot_id
+             FROM spots s
+             JOIN quests q ON q.id = s.quest_id
+            WHERE q.status = 'published'
+              AND q.is_active = TRUE
+              AND q.is_test = FALSE`,
+        );
+        for (const r of rows) {
+          if (r.spot_id) active.add(String(r.spot_id));
+        }
+      } catch {
+        // Degrade cleanly to in-memory active quests
+      }
+    }
+    return active;
+  };
+
+  const [homeTown, blockedAuthorIds, visitedSpotIds, recentImpressions, activeQuestSpotIds] = await Promise.all([
+    userId ? getHomeTown(userId).catch(() => null) : Promise.resolve(null),
+    userId ? blockedIdsFor(pool, userId) : Promise.resolve(new Set<string>()),
+    loadVisitedSpotIds(),
+    loadRecentImpressions(),
+    loadActiveQuestSpotIds(),
+  ]);
+
+  const locationSource: 'gps' | 'home_town' | 'none' = hasValidGps ? 'gps' : homeTown ? 'home_town' : 'none';
+
+  const data = hiddenGemHighlights(spotStore, {
+    userId,
+    lat,
+    lng,
+    homeTown,
+    blockedAuthorIds,
+    visitedSpotIds,
+    recentImpressions,
+    activeQuestSpotIds,
+  });
+
   return res.json({
     success: true,
-    data: hiddenGemHighlights(spotStore, req.user?.id),
-    meta: { algorithm: 'curated_hidden_gems_v1', estimated_not_live: true },
+    data,
+    meta: {
+      algorithm: 'featured_hidden_gem_v2',
+      estimated_not_live: true,
+      location_source: locationSource,
+    },
   });
 });
 
