@@ -397,10 +397,19 @@ export class CulturalQuizService {
       }
     }
 
+    const { rows: countRows } = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM cultural_quiz_questions WHERE version_id = $1`,
+      [version.id],
+    );
+    const questionCount = Number(countRows[0]?.cnt ?? 0);
+    const passThreshold = questionCount > 0 ? Math.max(1, Math.round(questionCount * 0.8)) : 0;
+
     return {
       quiz,
       version,
       destination: dest,
+      question_count: questionCount,
+      pass_threshold: passThreshold,
       is_completed: isCompleted,
       active_attempt_id: activeAttemptId,
       cooldown_until: cooldownUntil,

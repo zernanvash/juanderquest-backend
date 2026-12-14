@@ -294,9 +294,16 @@ export class FieldLogStore {
     return { ok: true, value: { reports: reporters.size, hidden } };
   }
 
-  toggleHelpful(spotId: string, logId: string, userId: string): { helpful_count: number; is_helpful: boolean } | null {
+  toggleHelpful(
+    spotId: string,
+    logId: string,
+    userId: string,
+  ): { helpful_count: number; is_helpful: boolean } | { selfVote: true } | null {
     const log = this.logs.find((l) => l.spot_id === spotId && l.id === logId);
     if (!log) return null;
+    if (log.user_id && log.user_id === userId) {
+      return { selfVote: true };
+    }
 
     const existingIndex = log.helpful_user_ids.indexOf(userId);
     let isHelpful = false;

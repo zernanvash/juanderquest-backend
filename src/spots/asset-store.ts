@@ -113,7 +113,11 @@ export class SpotAssetStore {
     userId: string,
     saveResult: SpotMediaSaveResult,
     providerName: 'local' | 'azure' | 'r2',
+    pool?: Pool | null,
   ): Promise<SpotAssetRecord> {
+    if (pool && !this.pg) {
+      this.pg = pool;
+    }
     const id = randomUUID();
     const timestamp = new Date().toISOString();
 

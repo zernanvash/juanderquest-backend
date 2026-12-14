@@ -1,6 +1,8 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { Pool } from 'pg';
 import { db } from '../db/index.js';
 import { getPool } from '../db/pool.js';
 import { authenticateToken, requireAdmin, AuthRequest } from '../middleware/auth.js';
@@ -10,6 +12,9 @@ import { lockGovernanceSnapshot, commitGovernanceTransaction } from '../governan
 import { progressionService } from '../progression/service.js';
 import { env } from '../config/env.js';
 import { spotStore } from '../spots/store.js';
+import { assetStore } from '../spots/asset-store.js';
+import { MAX_SPOT_GALLERY_PHOTOS, spotPhotoSubmissionStore } from '../spots/photo-submission-store.js';
+import { getSpotPhotoStorageProvider } from '../storage/spot-photos.js';
 import { hasCompletedQuest } from '../services/quest-completion.js';
 import { settleReward } from '../funding/rewardSettlement.js';
 import { hasFundingPlan } from '../funding/holds.js';
@@ -17,6 +22,77 @@ import { publishFunding, FundingError } from '../funding/transaction.js';
 import { governanceStore } from './proposals.js';
 import { isAreaScopedAdminRoute, writeAdminAudit } from '../admin/scope.js';
 import { log } from '../utils/logger.js';
+
+const PRIVATE_EVIDENCE_DIR = path.resolve(process.cwd(), 'uploads/private-evidence');
+
+function mimeAndExtFromFilename(filename: string): { mime: string; ext: string } {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.png')) return { mime: 'image/png', ext: 'png' };
+  if (lower.endsWith('.webp')) return { mime: 'image/webp', ext: 'webp' };
+  return { mime: 'image/jpeg', ext: 'jpg' };
+}
+
+async function publishOptedInQuestPhoto(params: {
+  pool: Pool | null;
+  quest: { id: string; location_name?: string | null };
+  userId: string;
+  evidenceId: string;
+  payload: any;
+}): Promise<string | null> {
+  const { pool, quest, userId, evidenceId, payload } = params;
+  if (!payload || payload.gallery_opt_in !== true || payload.gallery_asset_id) return null;
+  const filePath = typeof payload.file_path === 'string' ? payload.file_path : '';
+  if (!filePath) return null;
+
+  const spot =
+    spotStore.spots.find((s) => s.quest_id === quest.id) ??
+    spotStore.spots.find(
+      (s) => s.name.trim().toLowerCase() === String(quest.location_name ?? '').trim().toLowerCase(),
+    );
+  if (!spot) return null;
+
+  const fullPath = path.resolve(PRIVATE_EVIDENCE_DIR, filePath);
+  if (!fullPath.startsWith(PRIVATE_EVIDENCE_DIR) || !fs.existsSync(fullPath)) return null;
+
+  try {
+    const attachedCount = await spotPhotoSubmissionStore.countAttachedForSpot(spot.id);
+    if (attachedCount >= MAX_SPOT_GALLERY_PHOTOS) return null;
+
+    const buffer = fs.readFileSync(fullPath);
+    const { mime, ext } = mimeAndExtFromFilename(filePath);
+    const storageProvider = getSpotPhotoStorageProvider();
+    const saveResult = await storageProvider.savePhoto(buffer, mime, ext, 'image');
+    const asset = await assetStore.createPendingAsset(userId, saveResult, storageProvider.name, pool);
+    await assetStore.attachAssetsToSpot([asset.id], userId, spot.id, pool);
+
+    if (!spot.image_url) {
+      spot.image_url = asset.url;
+      if (pool) {
+        await pool.query(
+          "UPDATE spots SET image_url = $1, updated_at = NOW() WHERE id = $2 AND (image_url IS NULL OR image_url = '')",
+          [asset.url, spot.id],
+        );
+      }
+    }
+
+    const updatedPayload = { ...payload, gallery_asset_id: asset.id };
+    if (pool) {
+      await pool.query('UPDATE quest_step_evidence SET evidence_payload = $1, updated_at = NOW() WHERE id = $2', [
+        JSON.stringify(updatedPayload),
+        evidenceId,
+      ]);
+    }
+    const memEv = db.quest_step_evidence.find((e) => e.id === evidenceId);
+    if (memEv) {
+      memEv.evidence_payload = updatedPayload;
+    }
+
+    return asset.id;
+  } catch (err) {
+    log.error('[admin] Failed to publish opted-in quest photo to spot gallery:', { error: err, evidenceId, spotId: spot.id });
+    return null;
+  }
+}
 
 const router = Router();
 
@@ -468,28 +544,24 @@ router.patch(
             );
           }
 
-          // Gallery publication check for photo steps with opt-in
+          // Collect opted-in photo steps to publish to the destination gallery right after commit
           const photoSteps = await client.query(
-            "SELECT * FROM quest_step_evidence WHERE attempt_id = $1 AND checkpoint_type = 'photo'",
+            "SELECT id, evidence_payload FROM quest_step_evidence WHERE attempt_id = $1 AND checkpoint_type = 'photo'",
             [id],
           );
+
+          await commitGovernanceTransaction(client);
           for (const row of photoSteps.rows) {
             const payload =
               typeof row.evidence_payload === 'string' ? JSON.parse(row.evidence_payload) : row.evidence_payload;
-            if (payload?.gallery_opt_in === true && payload?.photo_url) {
-              const spot = spotStore.spots.find((s) => s.quest_id === quest.id);
-              if (spot && (spot as any).photos) {
-                (spot as any).photos.push({
-                  id: `photo_${randomUUID().slice(0, 8)}`,
-                  url: payload.photo_url,
-                  user_id: attempt.user_id,
-                  created_at: new Date().toISOString(),
-                });
-              }
-            }
+            await publishOptedInQuestPhoto({
+              pool,
+              quest,
+              userId: attempt.user_id,
+              evidenceId: row.id,
+              payload,
+            });
           }
-
-          await commitGovernanceTransaction(client);
           if (rewardSettlement.fundedGroups) publishFunding(rewardSettlement.fundedGroups);
           const gov = rewardSettlement.governanceResult;
           if (gov)
@@ -671,17 +743,13 @@ router.patch(
 
       // Gallery publication check
       for (const ev of db.quest_step_evidence.filter((e) => e.attempt_id === id && e.checkpoint_type === 'photo')) {
-        if (ev.evidence_payload?.gallery_opt_in === true && ev.evidence_payload?.photo_url) {
-          const spot = spotStore.spots.find((s) => s.quest_id === quest.id);
-          if (spot && (spot as any).photos) {
-            (spot as any).photos.push({
-              id: `photo_${randomUUID().slice(0, 8)}`,
-              url: ev.evidence_payload.photo_url,
-              user_id: attempt.user_id,
-              created_at: new Date().toISOString(),
-            });
-          }
-        }
+        await publishOptedInQuestPhoto({
+          pool: null,
+          quest,
+          userId: attempt.user_id,
+          evidenceId: ev.id,
+          payload: ev.evidence_payload,
+        });
       }
 
       return res.status(200).json({
@@ -756,8 +824,11 @@ router.patch(
         }
         const attempt = attemptRes.rows[0];
 
-        const questRes = await client.query('SELECT author_id FROM quests WHERE id = $1', [attempt.quest_id]);
-        if (questRes.rows[0]?.author_id === adminId) {
+        const questRes = await client.query('SELECT id, author_id, location_name FROM quests WHERE id = $1', [
+          attempt.quest_id,
+        ]);
+        const questRow = questRes.rows[0];
+        if (questRow?.author_id === adminId) {
           await client.query('ROLLBACK');
           return res.status(403).json({
             success: false,
@@ -830,6 +901,17 @@ router.patch(
         }
 
         await client.query('COMMIT');
+        if (action === 'approve' && step.checkpoint_type === 'photo' && questRow) {
+          const payload =
+            typeof step.evidence_payload === 'string' ? JSON.parse(step.evidence_payload) : step.evidence_payload;
+          await publishOptedInQuestPhoto({
+            pool,
+            quest: questRow,
+            userId: attempt.user_id,
+            evidenceId: step.id,
+            payload,
+          });
+        }
         return res.status(200).json({
           success: true,
           data: { step: updatedStepRes.rows[0] },
@@ -903,6 +985,15 @@ router.patch(
       memStep.updated_at = nowIso;
     }
     db.saveStepEvidence(memStep);
+    if (action === 'approve' && memStep.checkpoint_type === 'photo' && memQuest) {
+      await publishOptedInQuestPhoto({
+        pool: null,
+        quest: memQuest,
+        userId: memAttempt.user_id,
+        evidenceId: memStep.id,
+        payload: memStep.evidence_payload,
+      });
+    }
 
     return res.status(200).json({
       success: true,

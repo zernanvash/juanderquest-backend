@@ -133,6 +133,8 @@ router.get('/quizzes/:id', optionalAuthenticateToken, async (req: AuthRequest, r
         theme: detail.version.theme || 'crt',
         status: detail.quiz.status,
         version: detail.quiz.current_version,
+        question_count: detail.question_count ?? 5,
+        pass_threshold: detail.pass_threshold ?? 4,
         is_completed: detail.is_completed ?? false,
         active_attempt_id: detail.active_attempt_id,
         cooldown_until: detail.cooldown_until,

@@ -506,7 +506,19 @@ async function castBoostedBallot(input: {
     const checks = (
       await client.query(
         `SELECT clock_timestamp() AS now,
-        EXISTS (SELECT 1 FROM verified_visits WHERE user_id = $1 AND is_test = $2 AND revoked_at IS NULL) AS has_visit,
+        (
+          EXISTS (SELECT 1 FROM verified_visits WHERE user_id = $1 AND is_test = $2 AND revoked_at IS NULL)
+          OR EXISTS (
+            SELECT 1 FROM quest_attempts qa
+            JOIN quests q ON q.id = qa.quest_id
+            WHERE qa.user_id = $1 AND qa.status = 'completed' AND q.is_test = $2
+              AND (
+                EXISTS (SELECT 1 FROM spots s WHERE s.quest_id = q.id AND s.is_test = $2)
+                OR EXISTS (SELECT 1 FROM quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
+                OR EXISTS (SELECT 1 FROM spots s WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(q.location_name)) AND s.is_test = $2)
+              )
+          )
+        ) AS has_visit,
         EXISTS (SELECT 1 FROM juanchoice_candidates c JOIN spots s ON s.id = c.spot_id
           WHERE c.id = $3 AND c.campaign_id = $4 AND c.status = 'eligible' AND c.is_test = $2 AND s.is_test = $2
             AND s.status = 'published' AND s.recommendation_suppressed = FALSE) AS candidate_valid,
@@ -719,8 +731,20 @@ export async function castBallot(input: {
     const ballotChecks = (
       await client.query(
         `SELECT clock_timestamp() AS now,
-        EXISTS (SELECT 1 FROM verified_visits
-          WHERE user_id = $1 AND is_test = $2 AND revoked_at IS NULL) AS has_visit,
+        (
+          EXISTS (SELECT 1 FROM verified_visits
+            WHERE user_id = $1 AND is_test = $2 AND revoked_at IS NULL)
+          OR EXISTS (
+            SELECT 1 FROM quest_attempts qa
+            JOIN quests q ON q.id = qa.quest_id
+            WHERE qa.user_id = $1 AND qa.status = 'completed' AND q.is_test = $2
+              AND (
+                EXISTS (SELECT 1 FROM spots s WHERE s.quest_id = q.id AND s.is_test = $2)
+                OR EXISTS (SELECT 1 FROM quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
+                OR EXISTS (SELECT 1 FROM spots s WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(q.location_name)) AND s.is_test = $2)
+              )
+          )
+        ) AS has_visit,
         EXISTS (SELECT 1 FROM juanchoice_candidates c JOIN spots s ON s.id = c.spot_id
           WHERE c.id = $3 AND c.campaign_id = $4 AND c.status = 'eligible'
             AND c.is_test = $2 AND s.is_test = $2 AND s.status = 'published'
@@ -858,7 +882,19 @@ export async function getMyJuanChoiceCampaignState(campaignId: string, userId: s
     const hasVisit = Boolean(
       (
         await client.query(
-          'SELECT 1 FROM verified_visits WHERE user_id=$1 AND is_test=$2 AND revoked_at IS NULL LIMIT 1',
+          `SELECT 1 WHERE
+            EXISTS (SELECT 1 FROM verified_visits WHERE user_id=$1 AND is_test=$2 AND revoked_at IS NULL)
+            OR EXISTS (
+              SELECT 1 FROM quest_attempts qa
+              JOIN quests q ON q.id = qa.quest_id
+              WHERE qa.user_id = $1 AND qa.status = 'completed' AND q.is_test = $2
+                AND (
+                  EXISTS (SELECT 1 FROM spots s WHERE s.quest_id = q.id AND s.is_test = $2)
+                  OR EXISTS (SELECT 1 FROM quest_spot_bindings b WHERE b.quest_id = q.id AND b.is_test = $2)
+                  OR EXISTS (SELECT 1 FROM spots s WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(q.location_name)) AND s.is_test = $2)
+                )
+            )
+           LIMIT 1`,
           [userId, campaign.is_test],
         )
       ).rowCount,

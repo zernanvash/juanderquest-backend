@@ -71,6 +71,8 @@ export interface CulturalQuizDetail {
     gps_lng: number;
   };
   questions?: CulturalQuizQuestion[];
+  question_count?: number;
+  pass_threshold?: number;
   is_completed?: boolean;
   active_attempt_id?: string | null;
   cooldown_until?: string | null;

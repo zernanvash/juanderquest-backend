@@ -1844,6 +1844,12 @@ router.post(
     if (!result) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Field log not found.' } });
     }
+    if ('selfVote' in result) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'SELF_VOTE', message: 'You cannot mark your own note as helpful.' },
+      });
+    }
 
     return res.json({
       success: true,
