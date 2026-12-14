@@ -238,8 +238,8 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
     const spotDetailRes = await request(app).get(`/api/v1/spots/${spotId}`);
     expect(spotDetailRes.status).toBe(200);
     expect(spotDetailRes.body.data.image_url).toBe(assetsRes.rows[0].url);
-    expect(Array.isArray(spotDetailRes.body.data.media)).toBe(true);
-    expect(spotDetailRes.body.data.media.some((m: any) => m.id === assetsRes.rows[0].id)).toBe(true);
+    expect(Array.isArray(spotDetailRes.body.data.attached_assets)).toBe(true);
+    expect(spotDetailRes.body.data.attached_assets.some((m: any) => m.id === assetsRes.rows[0].id)).toBe(true);
 
     // 6. Verify #41: traveler is now eligible and can cast a JuanChoice vote
     const afterElig = await request(app)
