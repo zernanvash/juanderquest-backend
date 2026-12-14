@@ -27,6 +27,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
   const travelerId = `traveler-m135-${randomUUID().slice(0, 8)}`;
   const spotId = `spot-m135-${randomUUID().slice(0, 8)}`;
   const originalFunding = env.QUEST_FUNDING_ENABLED;
+  const originalJuanChoice = env.JUANCHOICE_ENABLED;
 
   const sign = (id: string, role: 'user' | 'admin' = 'user') =>
     jwt.sign({ id, seed_id: id, role, typ: 'session' }, env.JWT_SECRET);
@@ -37,6 +38,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
     db.usersRepo.setPool(fixture.pool);
     await assetStore.hydrateFromPg(fixture.pool);
     env.QUEST_FUNDING_ENABLED = false;
+    (env as any).JUANCHOICE_ENABLED = true;
 
     for (const [id, name, role] of [
       [adminId, 'Admin M135', 'admin'],
@@ -85,6 +87,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
 
   afterAll(async () => {
     env.QUEST_FUNDING_ENABLED = originalFunding;
+    (env as any).JUANCHOICE_ENABLED = originalJuanChoice;
     spotStore.spots = spotStore.spots.filter((s) => s.id !== spotId);
     fieldLogStore.logs = fieldLogStore.logs.filter((l) => l.spot_id !== spotId);
     db.users = db.users.filter((u) => ![adminId, authorId, travelerId].includes(u.id));
@@ -104,7 +107,7 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
       [quizId, spotId, rewardScopeId],
     );
     await fixture.pool.query(
-      `INSERT INTO cultural_quiz_versions(id, quiz_id, version_number, title, description, language, radius_meters, xp_reward, time_limit_minutes, cooldown_hours)
+      `INSERT INTO cultural_quiz_versions(id, quiz_id, version, title, description, language, radius_meters, xp_reward, time_limit_minutes, cooldown_hours)
        VALUES($1, $2, 1, 'Three-Question Heritage Quiz', 'Quick check.', 'en', 200, 25, 15, 24)`,
       [versionId, quizId],
     );
