@@ -168,11 +168,11 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
     );
 
     const beforeElig = await request(app)
-      .get(`/api/v1/juanchoice/campaigns/${campaignId}/my-vote`)
+      .get(`/api/v1/juanchoice/campaigns/${campaignId}/me`)
       .set('Authorization', `Bearer ${sign(travelerId)}`);
     expect(beforeElig.status).toBe(200);
     expect(beforeElig.body.data.eligible).toBe(false);
-    expect(beforeElig.body.data.eligibility_reason).toBe('ACCOUNT_TOO_NEW');
+    expect(beforeElig.body.data.reason).toBe('ACCOUNT_TOO_NEW');
 
     // 2. Author creates a quest on the spot with a photo step
     const createQuestRes = await request(app)
@@ -240,18 +240,18 @@ realPg('Handout 135 beta-test medium fixes (real PostgreSQL)', () => {
 
     // 6. Verify #41: traveler is now eligible and can cast a JuanChoice vote
     const afterElig = await request(app)
-      .get(`/api/v1/juanchoice/campaigns/${campaignId}/my-vote`)
+      .get(`/api/v1/juanchoice/campaigns/${campaignId}/me`)
       .set('Authorization', `Bearer ${sign(travelerId)}`);
     expect(afterElig.status).toBe(200);
     expect(afterElig.body.data.eligible).toBe(true);
 
     const voteRes = await request(app)
-      .put(`/api/v1/juanchoice/campaigns/${campaignId}/vote`)
+      .put(`/api/v1/juanchoice/campaigns/${campaignId}/ballot`)
       .set('Authorization', `Bearer ${sign(travelerId)}`)
+      .set('Idempotency-Key', randomUUID())
       .send({
         candidate_id: candidateId,
         expected_version: 0,
-        idempotency_key: randomUUID(),
       });
     expect(voteRes.status).toBe(200);
     expect(voteRes.body.data.ballot.candidate_id).toBe(candidateId);

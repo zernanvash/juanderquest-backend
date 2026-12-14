@@ -47,7 +47,11 @@ async function publishOptedInQuestPhoto(params: {
   const spot =
     spotStore.spots.find((s) => s.quest_id === quest.id) ??
     spotStore.spots.find(
-      (s) => s.name.trim().toLowerCase() === String(quest.location_name ?? '').trim().toLowerCase(),
+      (s) =>
+        s.name.trim().toLowerCase() ===
+        String(quest.location_name ?? '')
+          .trim()
+          .toLowerCase(),
     );
   if (!spot) return null;
 
