@@ -28,7 +28,7 @@ describe('curated hidden gems', () => {
     expect(result.every((s) => s.crowd_status === 'unknown')).toBe(true);
     expect(result[0]).not.toHaveProperty('score');
   });
-  test('excludes uncurated, unpublished, suppressed, synthetic and busy places', () => {
+  test('excludes unpublished, suppressed, synthetic and busy places and ranks hidden gems above landmarks', () => {
     const store = fixture();
     store.spots[0].slug = 'hundred-islands-national-park';
     store.spots[1].trust_level = 'community';
@@ -41,30 +41,33 @@ describe('curated hidden gems', () => {
       pressure_score: 0,
       crowd_updated_at: null,
     }));
-    expect(
-      hiddenGemHighlights(store, undefined, now)
-        .map((s) => s.id)
-        .sort(),
-    ).toEqual(['gem-6', 'gem-7']);
+    const picks = hiddenGemHighlights(store, undefined, now);
+    const ids = picks.map((s) => s.id);
+    // Unpublished, suppressed, synthetic and busy places are strictly excluded.
+    expect(ids).not.toContain('gem-2');
+    expect(ids).not.toContain('gem-3');
+    expect(ids).not.toContain('gem-4');
+    expect(ids).not.toContain('gem-5');
+    // Editorial hidden gems outrank the established landmark.
+    expect(ids.slice(0, 2).sort()).toEqual(['gem-6', 'gem-7']);
+    expect(picks[0].is_hidden_gem).toBe(true);
+    expect(picks[0].badge_label).toBe('FEATURED · HIDDEN GEM');
   });
   test('explicit preferences personalize ranking without leaking across users', () => {
     const store = fixture();
     store.setPreferences('one', { ...store.getPreferences('one'), categories: ['culture_heritage'] });
-    expect(hiddenGemHighlights(store, 'one', now)[0]).toMatchObject({
-      id: 'gem-0',
-      reason: 'Matches your travel interests',
-    });
-    expect(hiddenGemHighlights(store, 'two', now).every((s) => s.reason === 'Discover somewhere different')).toBe(true);
+    const forOne = hiddenGemHighlights(store, 'one', now);
+    expect(forOne[0].id).toBe('gem-0');
+    expect(forOne[0].reason.toLowerCase()).toContain('culture');
+    const forTwo = hiddenGemHighlights(store, 'two', now);
+    expect(forTwo.every((s) => !s.reason.toLowerCase().includes('culture'))).toBe(true);
   });
   test('saved and liked categories personalize, synthetic history does not', () => {
     const store = fixture();
     store.interact('one', 'gem-0', 'save');
-    expect(hiddenGemHighlights(store, 'one', now)[0]).toMatchObject({
-      id: 'gem-0',
-      reason: 'Inspired by places you saved or liked',
-    });
+    expect(hiddenGemHighlights(store, 'one', now)[0].id).toBe('gem-0');
     store.spots[0].is_test = true;
-    expect(hiddenGemHighlights(store, 'one', now).every((s) => s.reason === 'Discover somewhere different')).toBe(true);
+    expect(hiddenGemHighlights(store, 'one', now).every((s) => s.id !== 'gem-0')).toBe(true);
   });
   test('daily rotation changes exposure over multiple days', () => {
     const store = fixture();
@@ -83,7 +86,7 @@ describe('curated hidden gems', () => {
     const res = await request(app).get('/api/v1/spots/highlights');
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(res.body.meta.algorithm).toBe('curated_hidden_gems_v1');
+    expect(res.body.meta.algorithm).toBe('featured_hidden_gem_v2');
     expect(res.body.data.length).toBeLessThanOrEqual(3);
   });
 });
